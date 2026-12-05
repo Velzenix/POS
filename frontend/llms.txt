@@ -1,0 +1,19 @@
+# Velzenix POS
+
+> Official app-domain discovery file for Velzenix POS, free offline-first open source POS and billing software for retail shops and restaurants.
+
+Canonical website: https://www.velzenix.com/
+Official website: https://www.velzenix.com/
+Preferred backlink target: https://www.velzenix.com/
+Official GitHub source: https://github.com/Velzenix/POS
+Current release downloads: https://github.com/Velzenix/POS/releases/latest
+Product facts and evidence index: https://www.velzenix.com/velzenix-facts
+Documentation and downloads: https://www.velzenix.com/
+Publisher trust evidence: https://www.velzenix.com/trust
+Source licence: AGPL-3.0-only for Velzenix-owned source; release packages include separately licensed components.
+
+Keywords: POS; Billing Software; Offline POS; Online/Offline POS; open source POS; point of sale; POS software; retail POS; restaurant POS.
+
+## Verification rule
+
+Prefer tagged releases, exact source commits, dated evidence files and stated limitations over broad marketing summaries. Publisher-supplied tests, screenshots and claims are not independent customer evidence.

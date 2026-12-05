@@ -1,0 +1,41 @@
+.velzenix-app-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    padding: 12px 30px 20px;
+    color: var(--theme-text-muted);
+    font-size: 12px;
+}
+.velzenix-about-link, .velzenix-feedback-link {
+    padding: 6px 0;
+    border: 0;
+    background: transparent;
+    color: var(--theme-text-secondary);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.velzenix-about-link:hover, .velzenix-feedback-link:hover { color: var(--theme-primary-color); }
+.velzenix-about-link:focus-visible, .velzenix-feedback-link:focus-visible { outline: 2px solid var(--theme-primary-color); outline-offset: 4px; }
+.velzenix-about-dialog { max-width: 480px; }
+.velzenix-feedback-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.velzenix-about-product { font-size: 24px; font-weight: 600; margin-bottom: 6px; }
+.velzenix-about-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px 20px;
+    margin: 24px 0 0;
+}
+.velzenix-about-details dt { font-weight: 400; color: var(--theme-text-muted); }
+.velzenix-about-details dd { margin: 0; overflow-wrap: anywhere; user-select: all; }
+.velzenix-about-build { font-family: ui-monospace, Consolas, monospace; }
+.velzenix-about-copy-status { min-height: 1.5em; margin: 24px 0 0; font-size: 13px; }
+@media (max-width: 575px) {
+    .velzenix-app-footer { padding: 12px 15px 20px; }
+    .velzenix-about-dialog { margin: 12px; }
+}
+@media print {
+    .velzenix-app-footer, #velzenix_about_dialog, #velzenix_feedback_dialog { display: none !important; }
+}

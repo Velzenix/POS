@@ -1,0 +1,1337 @@
+/*
+ * Invoices (INVOICING_MODULE_DESIGN): the bill a customer is asked to pay.
+ *
+ * Built on the quotes surface - the same master-detail split, the same A4
+ * sheet, the same editor - because a quote becomes an invoice becomes a sale
+ * and the three must read as one family. The pure helpers (money, escaping,
+ * line math, the tax breakup, the PDF sheet) are the quotes' own, called by
+ * reference so the arithmetic on screen is the arithmetic the server stores.
+ *
+ * The one rule: THE INVOICE NEVER HOLDS MONEY. A draft is a proforma;
+ * "Issue" has the SERVER book the sale (stock, tax, the books) with no till
+ * screen in between; "Record payment" pays that sale down, in full or in
+ * part; and what the document shows as paid or owed is what the sale says,
+ * mirrored by the server. Feature-gated by invoices_enable, ACL: sales.
+ */
+VelzenixPro.invoices = {
+    _current: null,
+    _esc: function (v) { return VelzenixPro.quotes._esc(v); },
+    _money: function (n) { return VelzenixPro.quotes._money(n); },
+    _d: function (v) { return v ? new Date(v).toLocaleDateString('en-IN') : ''; },
+    _iso: function (v) { return v ? new Date(v).toISOString().slice(0, 10) : ''; },
+    _on: function () {
+        try {
+            var gs = JSON.parse(VelzenixPro.local.get('general_settings') || '{}');
+            return gs.invoices_enable !== false;
+        } catch (e) { return true; }
+    },
+    /* The status word a shopkeeper reads, and the pill colour it wears. */
+    _label: function (s) {
+        return { draft: 'Draft', unpaid: 'Unpaid', partial: 'Partially paid', paid: 'Paid', cancelled: 'Cancelled' }[s] || s;
+    },
+    /* PROFORMA while it is a draft; once issued, the shop's own word for a
+       bill - TAX INVOICE under GST, INVOICE elsewhere. */
+    _title: function (inv) {
+        if (!inv || inv.status === 'draft') { return 'PROFORMA INVOICE'; }
+        return VelzenixPro.local.get('gst_action') === 'enable' ? VelzenixPro.i18n.t('lang_tax_invoice', 'TAX INVOICE') : VelzenixPro.i18n.t('lang_invoice', 'INVOICE');
+    },
+    _pill: function (inv) {
+        var s = inv.status;
+        var cls = s === 'paid' ? 'paid' : (s === 'cancelled' || inv.is_overdue) ? 'unpaid' : 'hold';
+        var text = inv.is_overdue ? 'Overdue' : VelzenixPro.invoices._label(s);
+        return '<span class="rs-pill ' + cls + '">' + text + '</span>';
+    },
+    _editable: function (inv) { return inv && inv.status === 'draft'; },
+    _booked: function (inv) { return inv && !!inv.sale_id; },
+
+    showDataTablePage: function () {
+        VelzenixPro.HideSideBarModal();
+        $('.nav-link-active,.tab-pane-active,.dropdown-item').removeClass('active');
+        $('.vertical-menu li a').removeClass('active');
+        $('.page_loader,#osk-container').hide();
+        $('.page-title-box,#invoices_new').show();
+        VelzenixPro.invoices.mountFilters();
+        $('#invoices_view_card,#invoices_edit_card').hide();
+        $('#invoices_list_card').show();
+        $('#invoices_new .contentbar').removeClass('master-detail invoices-split rail-collapsed');
+        $('#invoices_list_rows tr.invoices-row').removeClass('is-active');
+        $('.vertical-layout').removeClass('toggle-menu');
+        $('#v-pills-dashboard-tab,#view_invoices_page').addClass('active');
+        $('#v-pills-dashboard').addClass('show active');
+        VelzenixPro.invoices._current = null;
+        VelzenixPro.invoices.load();
+        VelzenixPro.invoices.loadSummary();
+    },
+
+    /* ------------------------------------------------------------ editor -- */
+    _ed: null,
+    _edBlank: function () {
+        return { id: '', invoice_id: '', customer_id: '', lines: [], charges: [], due_date: '' };
+    },
+    _edShell: function () {
+        VelzenixPro.HideSideBarModal();
+        $('.nav-link-active,.tab-pane-active,.dropdown-item').removeClass('active');
+        $('.vertical-menu li a').removeClass('active');
+        $('.page_loader,#osk-container').hide();
+        $('.page-title-box,#invoices_new').show();
+        $('#v-pills-dashboard-tab,#view_invoices_page').addClass('active');
+        $('#v-pills-dashboard').addClass('show active');
+        $('#invoices_list_card,#invoices_view_card').hide();
+        /* The editor is a third child of this contentbar: the split must be
+           off or it is laid out as a rail sibling (see quotes). */
+        $('#invoices_new .contentbar').removeClass('master-detail invoices-split rail-collapsed');
+        $('#invoices_edit_card').show();
+        VelzenixPro.collapseMenuForWorkspace();
+        VelzenixPro.invoices._edInitSort();
+    },
+    _edSortable: null,
+    _edInitSort: function () {
+        VelzenixPro.lazy.load('sortable').then(function () {
+            if (VelzenixPro.invoices._edSortable || !window.Sortable) { return; }
+            var el = document.getElementById('ie_lines');
+            if (!el) { return; }
+            VelzenixPro.invoices._edSortable = window.Sortable.create(el, {
+                handle: '.qe-l-grip',
+                animation: 120,
+                onEnd: function (evt) {
+                    var ed = VelzenixPro.invoices._ed;
+                    if (!ed || evt.oldIndex === evt.newIndex) { return; }
+                    var moved = ed.lines.splice(evt.oldIndex, 1)[0];
+                    if (moved) { ed.lines.splice(evt.newIndex, 0, moved); }
+                    VelzenixPro.invoices.edRender();
+                }
+            });
+        }).catch(function () { /* drag is a nicety */ });
+    },
+    _edClearForm: function () {
+        $('#ie_cust_search,#ie_cust_name,#ie_cust_phone,#ie_cust_email,#ie_cust_gstin,#ie_cust_address').val('');
+        $('#ie_item_search,#ie_payment,#ie_bank,#ie_terms,#ie_notes,#ie_disc_value,#ie_reference').val('');
+        $('#ie_disc_type').val('');
+        $('.ie-due-chip').removeClass('btn-primary').addClass('btn-secondary-rgba');
+    },
+    showAdd: function () {
+        VelzenixPro.invoices._ed = VelzenixPro.invoices._edBlank();
+        VelzenixPro.invoices._edShell();
+        VelzenixPro.invoices._edClearForm();
+        $('#ie_title').text(VelzenixPro.i18n.t('lang_new_invoice', 'New invoice'));
+        /* Terms and the due date come from the shop's invoice settings on
+           save; the box shows the terms it will get so they can be changed. */
+        $('#ie_terms').val(VelzenixPro.local.get('invoice_terms') || '');
+        $('#ie_due_date').val('');
+        VelzenixPro.quotes._loadTaxList(function () { VelzenixPro.invoices.edRender(); });
+        VelzenixPro.invoices.edRender();
+    },
+    showEdit: function (id) {
+        VelzenixPro.get({ url: 'invoices/' + id, data: {} }, function (r) {
+            var inv = r && r.data;
+            if (!inv) { VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_invoice_not_found', 'Invoice not found')); return; }
+            if (!VelzenixPro.invoices._editable(inv)) {
+                VelzenixPro.alert('warning', 'This invoice is ' + VelzenixPro.invoices._label(inv.status).toLowerCase() + ' - it can no longer be edited.');
+                hasher.setHash('invoices/' + id);
+                return;
+            }
+            var ed = VelzenixPro.invoices._edBlank();
+            ed.id = String(inv._id);
+            ed.invoice_id = inv.invoice_id || '';
+            ed.customer_id = inv.customer_id ? String(inv.customer_id) : '';
+            ed.lines = (inv.items || []).map(function (l) {
+                return {
+                    kind: l.kind === 'custom' || !l.item_id ? 'custom' : 'item',
+                    item_id: l.item_id ? String(l.item_id) : '',
+                    item_name: l.item_name || '',
+                    description: l.description || '',
+                    barcode_id: l.barcode_id || '',
+                    qty: Number(l.qty) || 1,
+                    unit_price: Number(l.unit_price) || 0,
+                    dtype: l.discount ? l.discount.type : '',
+                    dval: l.discount ? l.discount.value : '',
+                    tax_name: l.tax_name || '',
+                    tax_value: Number(l.tax_value) || 0,
+                    tax_type: l.tax_type || ''
+                };
+            });
+            ed.charges = (inv.charges || []).map(function (c) {
+                return { name: c.name || '', type: c.type === 'amount' ? 'amount' : 'percent', value: Number(c.value) || 0, sign: Number(c.sign) === -1 ? -1 : 1 };
+            });
+            VelzenixPro.invoices._ed = ed;
+            VelzenixPro.invoices._edShell();
+            VelzenixPro.invoices._edClearForm();
+            $('#ie_title').text('Edit ' + (inv.invoice_id || 'invoice'));
+            $('#ie_cust_name').val(inv.customer_name || '');
+            $('#ie_cust_phone').val(inv.customer_phone || '');
+            $('#ie_cust_email').val(inv.customer_email || '');
+            $('#ie_cust_gstin').val(inv.customer_gstin || '');
+            $('#ie_cust_address').val(inv.customer_address || '');
+            $('#ie_payment').val(inv.payment_method || '');
+            $('#ie_bank').val(inv.bank_details || '');
+            $('#ie_terms').val(inv.terms || '');
+            $('#ie_notes').val(inv.notes || '');
+            $('#ie_reference').val(inv.reference || '');
+            $('#ie_disc_type').val(inv.discount ? inv.discount.type : '');
+            $('#ie_disc_value').val(inv.discount ? inv.discount.value : '');
+            $('#ie_due_date').val(VelzenixPro.invoices._iso(inv.due_date));
+            VelzenixPro.quotes._loadTaxList(function () { VelzenixPro.invoices.edRender(); });
+            VelzenixPro.invoices.edRender();
+        }, function () { VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_could_not_load_the_invoice', 'Could not load the invoice')); });
+    },
+    edRender: function () {
+        var ed = VelzenixPro.invoices._ed;
+        if (!ed) { return; }
+        var esc = VelzenixPro.invoices._esc;
+        var html = '';
+        ed.lines.forEach(function (l, i) {
+            html += '<tr data-i="' + i + '">'
+                + '<td><span class="qe-l-grip" title="Drag to reorder" data-t-title="lang_drag_to_reorder">&#x2630;</span>'
+                + '<input type="text" class="qe-l-name form-control form-control-sm" maxlength="200" placeholder="' + (l.kind === 'custom' ? VelzenixPro.i18n.t('lang_custom_line_name', 'Custom line name') : VelzenixPro.i18n.t('lang_newitem_title', 'Item')) + '" value="' + esc(l.item_name) + '">'
+                + '<input type="text" class="qe-l-desc form-control form-control-sm mt-1" maxlength="500" placeholder="Description (optional)" data-t-placeholder="lang_description_optional" value="' + esc(l.description) + '">'
+                + (l.kind === 'custom'
+                    ? '<select class="qe-l-taxsel form-control form-control-sm mt-1" style="max-width:170px;">'
+                        + '<option value="" data-t="lang_no_tax">No tax</option>'
+                        + ((VelzenixPro.quotes._taxList || []).map(function (t) {
+                            var sel = Number(l.tax_value) > 0 && String(l.tax_name) === String(t.tax_name) ? ' selected' : '';
+                            return '<option value="' + esc(t.tax_value) + '" data-name="' + esc(t.tax_name) + '"' + sel + '>'
+                                + esc(t.tax_name) + ' (' + esc(t.tax_value) + '%)</option>';
+                        }).join(''))
+                        + '</select>'
+                    : '')
+                + (Number(l.tax_value) > 0
+                    ? '<div class="qe-l-tax">' + VelzenixPro.quotes._taxNote(l) + ' '
+                        + (l.kind === 'custom'
+                            ? '<a href="javascript:void(0)" class="qe-l-taxflip">' + (l.tax_type === 'exclusive' ? 'added on top' : 'included') + '</a>'
+                            : (l.tax_type === 'exclusive' ? 'added on top' : 'included'))
+                        + '</div>'
+                    : '')
+                + '</td>'
+                + '<td><input type="number" class="qe-l-qty form-control form-control-sm" min="0" step="any" value="' + esc(l.qty) + '"></td>'
+                + '<td><input type="number" class="qe-l-price form-control form-control-sm" min="0" step="0.01" value="' + esc(l.unit_price) + '"></td>'
+                + '<td><div class="input-group input-group-sm" style="min-width:150px;">'
+                + '<select class="qe-l-dtype form-control" style="max-width:64px;"><option value=""' + (!l.dtype ? ' selected' : '') + '>-</option>'
+                + '<option value="percent"' + (l.dtype === 'percent' ? ' selected' : '') + '>%</option>'
+                + '<option value="amount"' + (l.dtype === 'amount' ? ' selected' : '') + '>amt</option></select>'
+                + '<input type="number" class="qe-l-dval form-control" min="0" step="0.01" value="' + esc(l.dval) + '"></div></td>'
+                + '<td class="text-right qe-l-total" style="white-space:nowrap; padding-top:12px;">' + VelzenixPro.quotes._edLineTotal(l).toFixed(2) + '</td>'
+                + '<td><button type="button" class="btn qe-l-del" title="Remove line" data-t-title="lang_remove_line">&times;</button></td>'
+                + '</tr>';
+        });
+        $('#ie_lines').html(html || '<tr><td colspan="6" class="text-center text-muted"><lang class="lang_search_an_item_above_or_add_a_custom_line">Search an item above, or add a custom line.</lang></td></tr>');
+        var chtml = '';
+        ed.charges.forEach(function (c, i) {
+            chtml += '<div class="input-group input-group-sm mb-1 qe-charge" data-i="' + i + '">'
+                + '<input type="text" class="qe-c-name form-control" maxlength="60" placeholder="e.g. CGST 9% / Freight / Installation" value="' + esc(c.name) + '">'
+                + '<select class="qe-c-type form-control" style="max-width:80px;"><option value="percent"' + (c.type === 'percent' ? ' selected' : '') + '>%</option>'
+                + '<option value="amount"' + (c.type === 'amount' ? ' selected' : '') + '>amt</option></select>'
+                + '<input type="number" class="qe-c-val form-control" style="max-width:100px;" min="0" step="0.01" value="' + esc(c.value) + '">'
+                + '<select class="qe-c-sign form-control" style="max-width:80px;"><option value="1"' + (c.sign !== -1 ? ' selected' : '') + '>add</option>'
+                + '<option value="-1"' + (c.sign === -1 ? ' selected' : '') + '>less</option></select>'
+                + '<span class="input-group-text qe-c-out">0.00</span>'
+                + '<div class="input-group-append"><button type="button" class="btn btn-outline-danger qe-c-del">&times;</button></div>'
+                + '</div>';
+        });
+        $('#ie_charges').html(chtml || '<div class="text-muted small mb-1"><lang class="lang_no_charges_yet_add_gst_freight_installatio">No charges yet - add GST, freight, installation, anything, under its own name.</lang></div>');
+        VelzenixPro.invoices.edRecalc();
+    },
+    /* The same arithmetic the server stores (document-math.computeTotals). */
+    edRecalc: function () {
+        var ed = VelzenixPro.invoices._ed;
+        if (!ed) { return 0; }
+        var r2 = VelzenixPro.quotes._edR2;
+        var subtotal = 0;
+        var taxSum = 0;
+        ed.lines.forEach(function (l, i) {
+            var t = VelzenixPro.quotes._edLineTotal(l);
+            subtotal += t;
+            taxSum += VelzenixPro.quotes._edLineTax(l);
+            $('#ie_lines tr[data-i="' + i + '"] .qe-l-total').text(t.toFixed(2));
+        });
+        subtotal = r2(subtotal);
+        taxSum = r2(taxSum);
+        var dtype = $('#ie_disc_type').val();
+        var dval = Number($('#ie_disc_value').val());
+        var qdisc = 0;
+        if (dtype === 'percent' && dval > 0) { qdisc = r2((subtotal * Math.min(dval, 100)) / 100); }
+        if (dtype === 'amount' && dval > 0) { qdisc = r2(Math.min(dval, subtotal)); }
+        var base = r2(subtotal - qdisc);
+        var chargesSum = 0;
+        var chargeRows = [];
+        ed.charges.forEach(function (c, i) {
+            var computed = c.type === 'percent' ? r2((base * (Number(c.value) || 0)) / 100) : r2(Number(c.value) || 0);
+            chargesSum += (c.sign === -1 ? -1 : 1) * computed;
+            $('#ie_charges .qe-charge[data-i="' + i + '"] .qe-c-out').text((c.sign === -1 ? '-' : '') + computed.toFixed(2));
+            if (c.name) { chargeRows.push({ name: c.name, sign: c.sign, computed: computed }); }
+        });
+        chargesSum = r2(chargesSum);
+        var total = Math.max(0, r2(base + chargesSum));
+        VelzenixPro.invoices._edPreviewRender({
+            subtotal: subtotal, taxSum: taxSum, qdisc: qdisc, dtype: dtype, dval: dval,
+            taxRows: VelzenixPro.quotes._taxBreakup(ed.lines, VelzenixPro.quotes._edLineTax),
+            chargeRows: chargeRows, total: total
+        });
+        return total;
+    },
+    /* The right-hand paper: the SAME sheet the customer gets, live. */
+    _edPreviewRender: function (m) {
+        var ed = VelzenixPro.invoices._ed;
+        if (!ed) { return; }
+        var esc = VelzenixPro.invoices._esc;
+        var money = VelzenixPro.invoices._money;
+        var taxLabel = VelzenixPro.local.get('gst_action') === 'enable' ? VelzenixPro.i18n.t('lang_gstin', 'GSTIN') : VelzenixPro.i18n.t('lang_tax_id', 'Tax ID');
+        var logo = VelzenixPro.local.get('branchimage');
+        var custName = $.trim($('#ie_cust_name').val());
+        var due = $('#ie_due_date').val();
+        var ref = $.trim($('#ie_reference').val());
+        var h = '<div class="q-head">'
+            + '<div class="q-seller">'
+            + (logo && logo !== 'store.png' ? '<img loading="lazy" decoding="async" class="q-logo" src="' + esc(logo) + '" alt="">' : '')
+            + '<div class="q-shop">' + esc(VelzenixPro.local.get('branchname') || '') + '</div>'
+            + (function () {
+                var real = VelzenixPro.quotes._real;
+                var addr = real(VelzenixPro.local.get('branchaddress'));
+                var ph = real(VelzenixPro.local.get('branchphone'));
+                var gst = real(VelzenixPro.local.get('branchgstin'));
+                return (addr ? '<div class="q-muted">' + esc(addr) + '</div>' : '')
+                    + (ph ? '<div class="q-muted">' + esc(ph) + '</div>' : '')
+                    + (gst ? '<div class="q-muted">' + taxLabel + ': ' + esc(gst) + '</div>' : '');
+            })()
+            + '</div>'
+            + '<div class="q-title-block"><div class="q-doc-title"><lang class="lang_invoice">INVOICE</lang></div>'
+            + '<div class="q-num">' + esc(ed.invoice_id || 'New') + '</div>'
+            + (due ? '<div class="q-muted">Due: ' + esc(due.split('-').reverse().join('/')) + '</div>' : '<div class="q-muted"><lang class="lang_due_per_your_invoice_settings">Due: per your invoice settings</lang></div>')
+            + (ref ? '<div class="q-muted">Ref: ' + esc(ref) + '</div>' : '')
+            + '</div></div>'
+            + '<div class="q-billto"><div class="q-label"><lang class="lang_bill_to_2">Bill To</lang></div>'
+            + '<div class="q-cust">' + (esc(custName) || 'Walk-in customer') + '</div>'
+            + '<div class="q-muted">' + esc($.trim($('#ie_cust_address').val())) + '</div>'
+            + '<div class="q-muted">' + esc($.trim($('#ie_cust_phone').val()))
+            + ($.trim($('#ie_cust_gstin').val()) ? ' &middot; ' + taxLabel + ': ' + esc($.trim($('#ie_cust_gstin').val())) : '') + '</div>'
+            + '</div>'
+            + '<table class="q-items"><thead><tr><th>#</th><th><lang class="lang_newitem_title">Item</lang></th><th class="text-right"><lang class="lang_qty_title">Qty</lang></th>'
+            + '<th class="text-right"><lang class="lang_price_title">Price</lang></th><th class="text-right"><lang class="lang_amount_title">Amount</lang></th></tr></thead><tbody>';
+        ed.lines.forEach(function (l, i) {
+            var note = esc(l.description || '');
+            if (l.dtype && Number(l.dval) > 0) {
+                note += (note ? ' &middot; ' : '') + (l.dtype === 'percent' ? l.dval + '% off' : money(l.dval) + ' off');
+            }
+            if (Number(l.tax_value) > 0) {
+                note += (note ? ' &middot; ' : '') + VelzenixPro.quotes._taxNote(l)
+                    + (l.tax_type === 'exclusive' ? ' added' : ' incl.');
+            }
+            h += '<tr><td>' + (i + 1) + '</td><td>' + (esc(l.item_name) || '<span class="text-muted">(unnamed)</span>')
+                + (note ? '<div class="q-muted" style="font-size:11px;">' + note + '</div>' : '') + '</td>'
+                + '<td class="text-right">' + esc(l.qty) + '</td>'
+                + '<td class="text-right">' + money(l.unit_price) + '</td>'
+                + '<td class="text-right">' + money(VelzenixPro.quotes._edLineTotal(l)) + '</td></tr>';
+        });
+        h += '</tbody><tfoot>'
+            + '<tr class="q-sub"><td colspan="4" class="text-right"><lang class="lang_subtotal">Subtotal</lang></td><td class="text-right">' + money(m.subtotal) + '</td></tr>'
+            + (m.taxRows && m.taxRows.length
+                ? m.taxRows.map(function (t) {
+                    return '<tr class="q-sub"><td colspan="4" class="text-right">' + esc(t.label) + '</td><td class="text-right">' + money(t.amount) + '</td></tr>';
+                }).join('')
+                : (m.taxSum > 0 ? '<tr class="q-sub"><td colspan="4" class="text-right"><lang class="lang_module_tax">Tax</lang></td><td class="text-right">' + money(m.taxSum) + '</td></tr>' : ''))
+            + (m.qdisc > 0 ? '<tr class="q-sub"><td colspan="4" class="text-right">Discount' + (m.dtype === 'percent' ? ' (' + m.dval + '%)' : '') + '</td><td class="text-right">-' + money(m.qdisc) + '</td></tr>' : '');
+        m.chargeRows.forEach(function (c) {
+            h += '<tr class="q-sub"><td colspan="4" class="text-right">' + esc(c.name) + '</td><td class="text-right">' + (c.sign === -1 ? '-' : '') + money(c.computed) + '</td></tr>';
+        });
+        h += '<tr class="q-grand"><th colspan="4" class="text-right"><lang class="lang_total">TOTAL</lang></th><th class="text-right">' + money(m.total) + '</th></tr>'
+            + '</tfoot></table>';
+        var pay = $.trim($('#ie_payment').val());
+        var bank = $.trim($('#ie_bank').val());
+        var terms = $.trim($('#ie_terms').val());
+        var notes = $.trim($('#ie_notes').val());
+        if (pay || bank) {
+            h += '<div class="q-block m-t-10"><div class="q-label"><lang class="lang_payment_details_2">Payment details</lang></div>'
+                + (pay ? '<div>' + esc(pay) + '</div>' : '')
+                + (bank ? '<div class="q-muted">' + esc(bank) + '</div>' : '') + '</div>';
+        }
+        if (terms) { h += '<div class="q-block m-t-10"><div class="q-label"><lang class="lang_terms_conditions">Terms &amp; conditions</lang></div>' + esc(terms) + '</div>'; }
+        if (notes) { h += '<div class="q-block m-t-10"><div class="q-label"><lang class="lang_notes_title">Notes</lang></div>' + esc(notes) + '</div>'; }
+        var sig = VelzenixPro.local.get('quotesignature');
+        if (sig) {
+            h += '<div class="q-sign-img"><img loading="lazy" decoding="async" src="' + esc(sig) + '" alt="" style="max-height:40px; max-width:160px; display:block; margin:0 auto;"></div>'
+                + '<div class="q-sign"><lang class="lang_authorised_signatory">Authorised signatory</lang></div>';
+        }
+        $('#ie_preview').html(h);
+    },
+    edAddCustom: function () {
+        if (!VelzenixPro.invoices._ed) { return; }
+        VelzenixPro.invoices._ed.lines.push({ kind: 'custom', item_id: '', item_name: '', description: '', barcode_id: '', qty: 1, unit_price: 0, dtype: '', dval: '', tax_name: '', tax_value: 0, tax_type: '' });
+        VelzenixPro.invoices.edRender();
+        $('#ie_lines tr:last .qe-l-name').focus();
+    },
+    edAddItem: function (itemId, seedName) {
+        VelzenixPro.get('items/' + itemId, function (r) {
+            var d = (r && r.data) || {};
+            if (!VelzenixPro.invoices._ed) { return; }
+            VelzenixPro.invoices._ed.lines.push({
+                kind: 'item', item_id: String(itemId),
+                item_name: d.item_name || d.name || seedName || '',
+                description: '',
+                barcode_id: d.barcode_id || '',
+                qty: 1, unit_price: Number(d.selling_price) || 0, dtype: '', dval: '',
+                tax_name: d.tax_name || '',
+                tax_value: Number(d.tax !== undefined && d.tax !== null && d.tax !== '' ? d.tax : d.tax_value) || 0,
+                tax_type: String(d.tax_type || '').toLowerCase().indexOf('ex') === 0 ? 'exclusive' : 'inclusive'
+            });
+            VelzenixPro.invoices.edRender();
+        }, function () { VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_could_not_load_that_item', 'Could not load that item')); });
+    },
+    edAddCharge: function () {
+        if (!VelzenixPro.invoices._ed) { return; }
+        VelzenixPro.invoices._ed.charges.push({ name: '', type: 'percent', value: 0, sign: 1 });
+        VelzenixPro.invoices.edRender();
+        $('#ie_charges .qe-charge:last .qe-c-name').focus();
+    },
+    edCancel: function () {
+        var ed = VelzenixPro.invoices._ed || {};
+        hasher.setHash(ed.id ? 'invoices/' + ed.id : 'invoices');
+    },
+    edSave: function () {
+        var ed = VelzenixPro.invoices._ed;
+        if (!ed) { return; }
+        var lines = ed.lines.filter(function (l) {
+            return (String(l.item_name).trim() || l.item_id) && Number(l.qty) > 0;
+        });
+        if (!lines.length) { VelzenixPro.alert('warning', VelzenixPro.i18n.t('lang_add_at_least_one_line_with_a_name_and_quan', 'Add at least one line with a name and quantity.')); return; }
+        var payload = {
+            lines: lines.map(function (l) {
+                var out = {
+                    kind: l.kind, item_id: l.item_id || '', item_name: l.item_name,
+                    description: l.description, barcode_id: l.barcode_id,
+                    qty: Number(l.qty), unit_price: Number(l.unit_price) || 0,
+                    tax_name: l.tax_name || '', tax_value: Number(l.tax_value) || 0,
+                    tax_type: l.tax_type || ''
+                };
+                if (l.dtype && Number(l.dval) > 0) { out.discount = { type: l.dtype, value: Number(l.dval) }; }
+                return out;
+            }),
+            charges: ed.charges.filter(function (c) { return String(c.name).trim() && Number(c.value) > 0; }),
+            customer_id: ed.customer_id || '',
+            customer_name: $.trim($('#ie_cust_name').val()),
+            customer_phone: $.trim($('#ie_cust_phone').val()),
+            customer_email: $.trim($('#ie_cust_email').val()),
+            customer_gstin: $.trim($('#ie_cust_gstin').val()),
+            customer_address: $.trim($('#ie_cust_address').val()),
+            payment_method: $.trim($('#ie_payment').val()),
+            bank_details: $.trim($('#ie_bank').val()),
+            terms: $.trim($('#ie_terms').val()),
+            notes: $.trim($('#ie_notes').val()),
+            reference: $.trim($('#ie_reference').val()),
+            due_date: $('#ie_due_date').val() || '',
+            total: VelzenixPro.invoices.edRecalc()
+        };
+        var dtype = $('#ie_disc_type').val();
+        if (dtype && Number($('#ie_disc_value').val()) > 0) {
+            payload.discount = { type: dtype, value: Number($('#ie_disc_value').val()) };
+        }
+        var done = function (r) {
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success') {
+                var id = ed.id || (r.data && r.data.id);
+                hasher.setHash(id ? 'invoices/' + id : 'invoices');
+            }
+        };
+        var fail = function (xhr) {
+            var resp = {}; try { resp = JSON.parse(xhr.responseText); } catch (e) { /* plain */ }
+            VelzenixPro.alert('error', resp.message || 'Could not save the invoice');
+        };
+        if (ed.id) {
+            VelzenixPro.request({ method: 'PUT', url: 'invoices/' + ed.id, data: JSON.stringify(payload) }, done, fail);
+        } else {
+            VelzenixPro.post({ url: 'invoices', data: JSON.stringify(payload) }, done, fail);
+        }
+    },
+
+    /* -------------------------------------------------------------- list -- */
+    _page: 1,
+    PAGE_SIZE: 20,
+    _seq: 0,
+    load: function (keepPage) {
+        if (!keepPage) { VelzenixPro.invoices._page = 1; }
+        var mine = ++VelzenixPro.invoices._seq;
+        var params = { page: VelzenixPro.invoices._page, limit: VelzenixPro.invoices.PAGE_SIZE };
+        $.extend(params, VelzenixPro.listFilter.params('invoices'));
+        var sort = VelzenixPro.listSort.value('invoices');
+        if (sort) { params.sort = sort; }
+        VelzenixPro.listFilter.request('invoices', { url: 'invoices', data: params }, function (r) {
+            if (mine !== VelzenixPro.invoices._seq) { return; }
+            VelzenixPro.invoices._rows = (r && r.data) || [];
+            VelzenixPro.invoices._meta = (r && r.meta) || null;
+            VelzenixPro.invoices.renderList();
+        }, function () {
+            if (mine !== VelzenixPro.invoices._seq) { return; }
+            $('#invoices_list_rows').text(VelzenixPro.i18n.t('lang_could_not_load_invoices_try_again', 'Could not load invoices - try again.'));
+        });
+    },
+    /* What the shop is owed, in the chip strip: the two numbers this page
+       is opened for. Quiet when there is nothing owed. */
+    loadSummary: function () {
+        VelzenixPro.get({ url: 'invoices/summary', data: {} }, function (r) {
+            var s = (r && r.data) || {};
+            var money = VelzenixPro.invoices._money;
+            var out = '';
+            if (s.owed_count > 0) {
+                out = s.owed_count + ' owed &middot; ' + money(s.owed_total);
+                if (s.overdue_count > 0) {
+                    out += ' &middot; <span class="i-overdue">' + s.overdue_count + ' overdue &middot; ' + money(s.overdue_total) + '</span>';
+                }
+            }
+            $('#invoices_summary').html(out);
+        }, function () { $('#invoices_summary').html(''); });
+    },
+    renderList: function () {
+        var esc = VelzenixPro.invoices._esc;
+        var rows = VelzenixPro.invoices._rows || [];
+        var meta = VelzenixPro.invoices._meta;
+        if (!rows.length) {
+            var searching = VelzenixPro.listFilter.activeCount('invoices') > 0;
+            $('#invoices_list_rows').html('<div class="text-center text-muted p-t-20 p-b-20">'
+                + (searching
+                    ? 'No invoices match this filter.'
+                    : 'No invoices here yet - press New, or Save as invoice on a sale, and it lands in this list.')
+                + '</div>');
+            return;
+        }
+        var d = function (v) { return v ? new Date(v).toLocaleDateString('en-IN') : '-'; };
+        var html = '<div class="table-responsive"><table class="table table-borderless">'
+            + '<thead><tr>'
+            + '<th><lang class="lang_invoice_2">Invoice #</lang></th><th><lang class="lang_newcustomer_title">Customer</lang></th><th class="i-col-date"><lang class="lang_date_title">Date</lang></th><th class="i-col-due"><lang class="lang_due">Due</lang></th>'
+            + '<th class="text-right"><lang class="lang_total_title">Total</lang></th><th class="text-right i-col-balance"><lang class="lang_balance">Balance</lang></th><th class="text-center"><lang class="lang_userstatus">Status</lang></th>'
+            + '</tr></thead><tbody>';
+        rows.forEach(function (inv) {
+            /* a proforma is not a receivable: only issued invoices show a balance */
+            var owed = inv.status === 'unpaid' || inv.status === 'partial';
+            var balance = inv.balance !== undefined && inv.balance !== null ? Number(inv.balance) : Number(inv.total) || 0;
+            html += '<tr class="md-row invoices-row highlight-select" data-id="' + esc(inv._id) + '" style="cursor:pointer;">'
+                + '<td>' + esc(inv.invoice_id) + '</td>'
+                + '<td>' + esc(inv.customer_name || 'Walk-in') + '</td>'
+                + '<td class="i-col-date">' + d(inv.issue_date || inv.created_date) + '</td>'
+                + '<td class="i-col-due">' + (inv.is_overdue ? '<span class="i-overdue">' + d(inv.due_date) + '</span>' : d(inv.due_date)) + '</td>'
+                + '<td class="text-right">' + VelzenixPro.invoices._money(inv.total) + '</td>'
+                + '<td class="text-right i-col-balance">' + (owed ? VelzenixPro.invoices._money(balance) : '<span class="text-muted">-</span>') + '</td>'
+                + '<td class="text-center">' + VelzenixPro.invoices._pill(inv) + '</td>'
+                + '</tr>';
+        });
+        html += '</tbody></table></div>';
+        /* The pager, honest about what was measured (see quotes.renderList). */
+        var cur = (meta && meta.page) || 1;
+        var lim = (meta && meta.limit) || rows.length || 1;
+        var total = meta && typeof meta.total === 'number' ? meta.total : null;
+        var pages = meta && meta.pages ? meta.pages : null;
+        var hasMore = meta ? !!meta.hasMore : false;
+        var arrow = function (to, label, off) {
+            return '<button type="button" class="btn btn-sm btn-secondary-rgba q-pg-btn"' + (off ? ' disabled' : '')
+                + ' onclick="VelzenixPro.invoices._page = ' + to + '; VelzenixPro.invoices.load(true);">' + label + '</button>';
+        };
+        var label;
+        if (total !== null) {
+            label = total + ' ' + (total === 1 ? VelzenixPro.i18n.t('lang_invoice_4', 'invoice') : VelzenixPro.i18n.t('lang_invoices', 'invoices'));
+            if (pages > 1) { label = 'Page ' + cur + ' of ' + pages + ' · ' + label; }
+        } else {
+            var first = (cur - 1) * lim + 1;
+            var last = (cur - 1) * lim + rows.length;
+            label = rows.length ? 'Showing ' + first + '–' + last : 'No matches';
+        }
+        var showArrows = (pages && pages > 1) || cur > 1 || hasMore;
+        html += '<div class="q-pager">'
+            + (showArrows ? arrow(cur - 1, '&laquo;', cur <= 1) : '')
+            + '<span class="q-pg-count">' + label + '</span>'
+            + (showArrows ? arrow(cur + 1, '&raquo;', !hasMore) : '')
+            + '</div>';
+        $('#invoices_list_rows').html(html);
+        if (VelzenixPro.invoices._current && VelzenixPro.invoices._current._id) {
+            $('#invoices_list_rows tr.invoices-row[data-id="' + VelzenixPro.invoices._current._id + '"]').addClass('is-active');
+        }
+    },
+
+    /* ---------------------------------------------------------- document -- */
+    _inSplit: function () {
+        return $('#invoices_new').is(':visible')
+            && $('#invoices_view_card').is(':visible')
+            && !$('#invoices_edit_card').is(':visible')
+            && $('#invoices_new .contentbar').hasClass('invoices-split');
+    },
+    showDetails: function (id) {
+        /* Entering the page and moving between invoices are different
+           operations; only the first may touch the page chrome (the quotes
+           flicker, not repeated). */
+        if (!VelzenixPro.invoices._inSplit()) {
+            VelzenixPro.HideSideBarModal();
+            $('.nav-link-active,.tab-pane-active,.dropdown-item').removeClass('active');
+            $('.vertical-menu li a').removeClass('active');
+            $('.page_loader,#osk-container').hide();
+            $('.page-title-box,#invoices_new').show();
+            $('#v-pills-dashboard-tab,#view_invoices_page').addClass('active');
+            $('#v-pills-dashboard').addClass('show active');
+            $('#invoices_edit_card').hide();
+            $('#invoices_list_card').show();
+            $('#invoices_new .contentbar').addClass('master-detail invoices-split');
+            $('.vertical-layout').removeClass('toggle-menu');
+            VelzenixPro.invoices.load();
+            VelzenixPro.invoices.loadSummary();
+        }
+        $('#invoices_pay_strip').hide();
+        $('#invoices_list_rows tr.invoices-row').removeClass('is-active')
+            .filter('[data-id="' + id + '"]').addClass('is-active');
+        VelzenixPro.get({ url: 'invoices/' + id, data: {} }, function (r) {
+            var inv = r && r.data;
+            if (!inv) { VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_invoice_not_found', 'Invoice not found')); return; }
+            VelzenixPro.invoices._current = inv;
+            $('#invoices_list_rows tr.invoices-row').removeClass('is-active')
+                .filter('[data-id="' + String(inv._id) + '"]').addClass('is-active');
+            $('#invoices_view_body').html(VelzenixPro.invoices._sheet(inv));
+            $('#invoices_view_actions').html('<div class="q-actions">' + VelzenixPro.invoices._actions(inv) + '</div>');
+            VelzenixPro.ACLForModule('sales');
+            $('#invoices_view_card').show();
+            if (VelzenixPro.invoices._editable(inv)) { VelzenixPro.invoices._pvInitSort(); }
+        }, function () { VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_could_not_load_the_invoice', 'Could not load the invoice')); });
+    },
+    /* The on-screen A4: seller and INVOICE block, bill-to, lines, totals,
+       what was paid and what is due, the sale it was recorded as, footer. */
+    _sheet: function (inv) {
+        var esc = VelzenixPro.invoices._esc;
+        var money = VelzenixPro.invoices._money;
+        var d = VelzenixPro.invoices._d;
+        var open = VelzenixPro.invoices._editable(inv);
+        var booked = VelzenixPro.invoices._booked(inv);
+        var taxLabel = VelzenixPro.local.get('gst_action') === 'enable' ? VelzenixPro.i18n.t('lang_gstin', 'GSTIN') : VelzenixPro.i18n.t('lang_tax_id', 'Tax ID');
+        var ed = function (f, val, ph) {
+            if (!open) { return esc(val) || '<span class="text-muted">-</span>'; }
+            return '<span class="q-edit" contenteditable="true" data-f="' + f + '" data-ph="' + ph + '">' + (esc(val) || '') + '</span>';
+        };
+        var stamp = VelzenixPro.invoices._stamp(inv);
+        var logo = VelzenixPro.local.get('branchimage');
+        var body = '<div class="q-sheet">'
+            + '<div class="q-head">'
+            + '<div class="q-seller">'
+            + (logo && logo !== 'store.png' ? '<img loading="lazy" decoding="async" class="q-logo" src="' + esc(logo) + '" alt="">' : '')
+            + '<div class="q-shop">' + esc(VelzenixPro.local.get('branchname') || '') + '</div>'
+            + (function () {
+                var real = VelzenixPro.quotes._real;
+                var addr = real(VelzenixPro.local.get('branchaddress'));
+                var ph = real(VelzenixPro.local.get('branchphone'));
+                var em = real(VelzenixPro.local.get('branchemail'));
+                var gst = real(VelzenixPro.local.get('branchgstin'));
+                var out = '';
+                if (addr) { out += '<div class="q-muted">' + esc(addr) + '</div>'; }
+                if (ph || em) {
+                    out += '<div class="q-muted">' + esc(ph) + (ph && em ? ' &middot; ' : '') + (em ? esc(em) : '') + '</div>';
+                }
+                if (gst) { out += '<div class="q-muted">' + taxLabel + ': ' + esc(gst) + '</div>'; }
+                return out;
+            })()
+            + '</div>'
+            + '<div class="q-title-block">'
+            + '<div class="q-doc-title">' + VelzenixPro.invoices._title(inv) + '</div>'
+            + '<div class="q-num">' + esc(inv.invoice_id) + '</div>'
+            + '<div class="q-muted">Date: ' + d(inv.issue_date || inv.created_date) + '</div>'
+            + '<div class="q-muted">Due: ' + ed('due_date', d(inv.due_date), 'dd/mm/yyyy') + '</div>'
+            + (open || inv.reference ? '<div class="q-muted">Ref: ' + ed('reference', inv.reference, 'customer PO / job no.') + '</div>' : '')
+            + (inv.source_quote_number ? '<div class="q-muted">From quote ' + esc(inv.source_quote_number) + '</div>' : '')
+            + (stamp ? '<div class="q-status' + (inv.status === 'paid' ? ' is-paid' : '') + '" data-status="' + esc(inv.status !== 'paid' && inv.status !== 'cancelled' && inv.is_overdue ? 'overdue' : inv.status) + '">' + esc(stamp) + '</div>' : '')
+            + '</div>'
+            + '</div>'
+            + '<div class="q-billto"><div class="q-label"><lang class="lang_bill_to_2">Bill To</lang></div>'
+            + '<div class="q-cust">' + ed('customer_name', inv.customer_name || 'Walk-in customer', 'Customer name') + '</div>'
+            + '<div class="q-muted">' + ed('customer_address', inv.customer_address, 'Address') + '</div>'
+            + '<div class="q-muted">Phone: ' + ed('customer_phone', inv.customer_phone, 'phone')
+            + ' &middot; ' + taxLabel + ': ' + ed('customer_gstin', inv.customer_gstin, taxLabel) + '</div>'
+            + '<div class="q-muted">Email: ' + ed('customer_email', inv.customer_email, 'email') + '</div>'
+            + '</div>'
+            + '<div class="table-responsive"><table class="q-items"><thead><tr>'
+            + '<th>#</th><th><lang class="lang_newitem_title">Item</lang></th><th class="text-right"><lang class="lang_qty_title">Qty</lang></th>'
+            + '<th class="text-right"><lang class="lang_unit_price">Unit price</lang></th><th class="text-right"><lang class="lang_amount_title">Amount</lang></th>'
+            + '</tr></thead><tbody>';
+        (inv.items || []).forEach(function (l, i) {
+            var note = esc(l.description || '');
+            if (l.discount && l.discount.value > 0) {
+                note += (note ? ' &middot; ' : '') + (l.discount.type === 'percent' ? l.discount.value + '% off' : money(l.discount.value) + ' off');
+            }
+            if (Number(l.tax_value) > 0) {
+                note += (note ? ' &middot; ' : '') + VelzenixPro.quotes._taxNote(l) + (l.tax_type === 'exclusive' ? ' added' : ' incl.');
+            }
+            body += '<tr><td>' + (i + 1) + '</td><td>' + esc(l.item_name)
+                + (note ? '<div class="q-muted" style="font-size:11.5px;">' + note + '</div>' : '')
+                + '</td>'
+                + '<td class="text-right">' + esc(l.qty) + '</td>'
+                + '<td class="text-right">' + money(l.unit_price) + '</td>'
+                + '<td class="text-right">' + money(l.line_total) + '</td></tr>';
+        });
+        body += '</tbody><tfoot>'
+            + '<tr class="q-sub"><td colspan="4" class="text-right"><lang class="lang_subtotal">Subtotal</lang></td>'
+            + '<td class="text-right">' + money(inv.subtotal) + '</td></tr>'
+            + (inv.discount && inv.discount.computed > 0
+                ? '<tr class="q-sub"><td colspan="4" class="text-right">Discount'
+                    + (inv.discount.type === 'percent' ? ' (' + inv.discount.value + '%)' : '')
+                    + '</td><td class="text-right">-' + money(inv.discount.computed) + '</td></tr>'
+                : '')
+            + (inv.charges || []).map(function (c) {
+                return '<tr class="q-sub"><td colspan="4" class="text-right">' + esc(c.name)
+                    + '</td><td class="text-right">' + (c.sign === -1 ? '-' : '') + money(c.computed) + '</td></tr>';
+            }).join('')
+            + (function () {
+                if (!(Number(inv.tax_total) > 0)) { return ''; }
+                var rows = VelzenixPro.quotes._taxBreakup(inv.items, function (l) { return Number(l.tax_amount) || 0; });
+                if (!rows.length) { rows = [{ label: VelzenixPro.i18n.t('lang_module_tax', 'Tax'), amount: Number(inv.tax_total) }]; }
+                return rows.map(function (t) {
+                    return '<tr class="q-sub"><td colspan="4" class="text-right">' + esc(t.label) + '</td><td class="text-right">' + money(t.amount) + '</td></tr>';
+                }).join('');
+            })()
+            + '<tr class="q-grand"><th colspan="4" class="text-right"><lang class="lang_total">TOTAL</lang></th>'
+            + '<th class="text-right">' + money(inv.total) + '</th></tr>'
+            + (booked
+                ? '<tr class="q-sub"><td colspan="4" class="text-right"><lang class="lang_paid">Paid</lang></td><td class="text-right">' + money(inv.paid_amount) + '</td></tr>'
+                    + '<tr class="q-grand"><th colspan="4" class="text-right"><lang class="lang_balance_due_2">BALANCE DUE</lang></th><th class="text-right">' + money(inv.balance) + '</th></tr>'
+                : '')
+            + '</tfoot></table></div>'
+            + (booked
+                ? '<div class="q-muted m-t-5">Issued as sale ' + esc(inv.sale_number || '') + (inv.issued_date ? ' on ' + d(inv.issued_date) : '')
+                    + (Number(inv.sale_total) > 0 && Math.abs(Number(inv.sale_total) - Number(inv.total)) >= 0.01
+                        ? ' &middot; booked at ' + money(inv.sale_total) + ' after round-off' : '')
+                    + (inv.paid_date ? ' &middot; paid ' + d(inv.paid_date) : '') + '</div>'
+                : '')
+            + (inv.status === 'cancelled' && inv.cancel_reason ? '<div class="q-muted m-t-5">Cancelled: ' + esc(inv.cancel_reason) + '</div>' : '')
+            + (function () {
+                var sections = {
+                    payment: '<div class="q-label"><lang class="lang_payment_details_2">Payment details</lang></div>'
+                        + '<div>' + ed('payment_method', inv.payment_method, VelzenixPro.i18n.t('lang_payment_method', 'Payment method')) + '</div>'
+                        + '<div class="q-muted">' + ed('bank_details', inv.bank_details, VelzenixPro.i18n.t('lang_bank_account_routing_details', 'Bank account and routing details')) + '</div>',
+                    terms: '<div class="q-label"><lang class="lang_terms_conditions">Terms &amp; conditions</lang></div>' + ed('terms', inv.terms, 'e.g. Payment within 30 days of the invoice date.'),
+                    custom: (inv.custom_blocks || []).map(function (b) {
+                        return '<div class="q-label">' + esc(b.title || '') + '</div><div class="mb-2">' + esc(b.text || '') + '</div>';
+                    }).join(''),
+                    notes: inv.notes ? '<div class="q-label"><lang class="lang_notes_title">Notes</lang></div>' + esc(inv.notes) : ''
+                };
+                var tokens = ['payment', 'terms', 'custom', 'notes'];
+                var order = [];
+                (inv.layout || []).forEach(function (t) {
+                    if (tokens.indexOf(t) !== -1 && order.indexOf(t) === -1) { order.push(t); }
+                });
+                tokens.forEach(function (t) { if (order.indexOf(t) === -1) { order.push(t); } });
+                var out = '<div class="q-footer' + (open ? ' q-sortable' : '') + '" id="inv_footer_sort">';
+                order.forEach(function (t) {
+                    if (!sections[t]) { return; }
+                    out += '<div class="q-block" data-tok="' + t + '">' + sections[t] + '</div>';
+                });
+                return out + '</div>';
+            })()
+            + (VelzenixPro.local.get('quotesignature')
+                ? '<div class="q-sign-img"><img loading="lazy" decoding="async" src="' + esc(VelzenixPro.local.get('quotesignature')) + '" alt="" style="max-height:40px; max-width:160px; display:block; margin:0 auto;"></div>'
+                    + '<div class="q-sign"><lang class="lang_authorised_signatory">Authorised signatory</lang></div>'
+                : '')
+            + '</div>';
+        return body;
+    },
+    /* The status word on the paper: nothing on a proforma (the title says
+       what it is), and OVERDUE beats UNPAID because it is the thing the
+       reader must act on. */
+    _stamp: function (inv) {
+        if (inv.status === 'draft') { return ''; }
+        if (inv.status === 'paid') { return 'PAID'; }
+        if (inv.status === 'cancelled') { return 'CANCELLED'; }
+        if (inv.is_overdue) { return 'OVERDUE'; }
+        return inv.status === 'partial' ? VelzenixPro.i18n.t('lang_partially_paid_3', 'PARTIALLY PAID') : VelzenixPro.i18n.t('lang_unpaid_2', 'UNPAID');
+    },
+    /* One primary action per state (the quotes rule): Issue while it is a
+       proforma, Record payment while it is owed. Sending copies lives under
+       Share; state changes and destruction live under More. Record payment
+       is also offered on a draft - the customer paying IS the moment the
+       bill is real, and the server issues it on the way. */
+    _actions: function (inv) {
+        var open = VelzenixPro.invoices._editable(inv);
+        var booked = VelzenixPro.invoices._booked(inv);
+        var owed = inv.status === 'unpaid' || inv.status === 'partial';
+        var mi = function (call, label, cls, acc) {
+            return '<a class="dropdown-item' + (cls ? ' ' + cls : '')
+                + (acc ? '" data-module="sales" data-access="' + acc : '')
+                + '" href="javascript:void(0)" onclick="' + call + '">' + label + '</a>';
+        };
+        var menu = function (label, items, acc) {
+            return '<div class="btn-group"' + (acc ? ' data-module="sales" data-access="' + acc + '"' : '') + '>'
+                + '<button type="button" class="btn btn-sm btn-light border dropdown-toggle"'
+                + ' data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">' + label + '</button>'
+                + '<div class="dropdown-menu dropdown-menu-right">' + items + '</div>'
+                + '</div>';
+        };
+        var share = menu('Share', ''
+            + mi('VelzenixPro.invoices.printNow();', 'Print')
+            + mi('VelzenixPro.invoices.print();', 'Download PDF')
+            + mi('VelzenixPro.invoices.emailInvoice();', 'Email')
+            + mi('VelzenixPro.invoices.whatsappInvoice();', 'WhatsApp')
+            + mi('VelzenixPro.invoices.shareLink();', 'Copy link'));
+        var moreItems = '';
+        if (booked) {
+            moreItems += mi('VelzenixPro.invoices.sync();', 'Refresh from sale', '', 'write')
+                + mi('hasher.setHash(\'sales/' + String(inv.sale_id) + '\');', 'Open sale ' + VelzenixPro.invoices._esc(inv.sale_number || ''));
+        }
+        if (open) {
+            moreItems += mi('VelzenixPro.invoices.cancel();', 'Cancel invoice', 'text-danger', 'write')
+                + mi('VelzenixPro.invoices.remove();', 'Delete invoice', 'text-danger', 'delete');
+        }
+
+        var visible = '';
+        if (open) {
+            visible += '<button type="button" class="btn btn-sm btn-light border" data-module="sales" data-access="write" onclick="hasher.setHash(\'invoices/'
+                + String(inv._id) + '/edit\');">Edit</button>'
+                + '<button type="button" class="btn btn-sm btn-primary" id="inv_save_edits" data-module="sales" data-access="write"'
+                + ' style="display:none;" onclick="VelzenixPro.invoices.saveEdits();">Save changes</button>';
+        }
+        visible += share;
+        if (moreItems) { visible += menu('More', moreItems, 'write||delete'); }
+        if (open) {
+            visible += '<button type="button" class="btn btn-sm btn-light border" data-module="sales" data-access="write" onclick="VelzenixPro.invoices.payOpen();"><lang class="lang_record_payment">Record payment</lang></button>'
+                + '<button type="button" class="btn btn-sm btn-primary" data-module="sales" data-access="write" onclick="VelzenixPro.invoices.issue();"><lang class="lang_issue_invoice">Issue invoice</lang></button>';
+        } else if (owed) {
+            visible += '<button type="button" class="btn btn-sm btn-success" data-module="sales" data-access="write" onclick="VelzenixPro.invoices.payOpen();"><lang class="lang_record_payment">Record payment</lang></button>';
+        }
+        return visible;
+    },
+    _pvSortable: null,
+    _pvInitSort: function () {
+        VelzenixPro.lazy.load('sortable').then(function () {
+            if (!window.Sortable) { return; }
+            var el = document.getElementById('inv_footer_sort');
+            if (!el) { return; }
+            if (VelzenixPro.invoices._pvSortable) {
+                try { VelzenixPro.invoices._pvSortable.destroy(); } catch (e) { /* stale */ }
+                VelzenixPro.invoices._pvSortable = null;
+            }
+            VelzenixPro.invoices._pvSortable = window.Sortable.create(el, {
+                handle: '.q-label',
+                animation: 120,
+                onEnd: function () {
+                    var inv = VelzenixPro.invoices._current;
+                    if (!inv) { return; }
+                    var order = [];
+                    $('#inv_footer_sort .q-block').each(function () { order.push($(this).data('tok')); });
+                    inv.layout = ['billto', 'items', 'charges'].concat(order);
+                    VelzenixPro.invoices.saveEdits();
+                }
+            });
+        }).catch(function () { /* drag is a nicety */ });
+    },
+    /* Persist the sheet's inline edits - draft/sent only, the server enforces
+       the same rule. Lines, charges and discounts pass through unchanged. */
+    saveEdits: function () {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv || !VelzenixPro.invoices._editable(inv)) { return; }
+        var read = function (f) { return $.trim($('#invoices_view_body .q-edit[data-f="' + f + '"]').text() || ''); };
+        var due = read('due_date');
+        var m = due.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        var dueIso = m ? (m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2)) : VelzenixPro.invoices._iso(inv.due_date);
+        var payload = {
+            items: (inv.items || []).map(function (l) {
+                return {
+                    kind: l.kind, item_id: l.item_id ? String(l.item_id) : '',
+                    item_name: l.item_name, description: l.description || '',
+                    barcode_id: l.barcode_id, qty: l.qty, unit_price: l.unit_price,
+                    tax_name: l.tax_name || '', tax_value: l.tax_value || 0, tax_type: l.tax_type || '',
+                    discount: l.discount ? { type: l.discount.type, value: l.discount.value } : undefined
+                };
+            }),
+            charges: (inv.charges || []).map(function (c) { return { name: c.name, type: c.type, value: c.value, sign: c.sign }; }),
+            discount: inv.discount ? { type: inv.discount.type, value: inv.discount.value } : undefined,
+            custom_blocks: inv.custom_blocks || [],
+            layout: inv.layout || undefined,
+            notes: inv.notes || '',
+            customer_id: inv.customer_id ? String(inv.customer_id) : '',
+            customer_name: read('customer_name'),
+            customer_address: read('customer_address'),
+            customer_phone: read('customer_phone'),
+            customer_gstin: read('customer_gstin'),
+            customer_email: read('customer_email'),
+            payment_method: read('payment_method'),
+            bank_details: read('bank_details'),
+            terms: read('terms'),
+            reference: read('reference'),
+            due_date: dueIso,
+            tax_total: inv.tax_total,
+            total: inv.total
+        };
+        VelzenixPro.request({ method: 'PUT', url: 'invoices/' + inv._id, data: JSON.stringify(payload) }, function (r) {
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success') { VelzenixPro.invoices.showDetails(String(inv._id)); }
+        }, function (xhr) {
+            var resp = {}; try { resp = JSON.parse(xhr.responseText); } catch (e) { /* plain */ }
+            VelzenixPro.alert('error', resp.message || 'Could not save the invoice');
+        });
+    },
+
+    /* --------------------------------------------------------------- PDF -- */
+    _pdfMoney: function (n) {
+        return 'Rs ' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    },
+    _dmy: function (v) {
+        if (!v) { return ''; }
+        var dt = new Date(v);
+        if (isNaN(dt)) { return ''; }
+        var p = function (x) { return (x < 10 ? '0' : '') + x; };
+        return p(dt.getDate()) + '/' + p(dt.getMonth() + 1) + '/' + dt.getFullYear();
+    },
+    /* The quotation sheet, told it is an invoice: title, number, the head
+       lines (date, due, reference, sale), the stamp, and the paid/balance
+       rows under the total. */
+    _pdfOpts: function (inv) {
+        var dmy = VelzenixPro.invoices._dmy;
+        var booked = VelzenixPro.invoices._booked(inv);
+        return {
+            title: VelzenixPro.invoices._title(inv),
+            paperSize: VelzenixPro.printSettings ? VelzenixPro.printSettings.get('invoice').paperSize : 'a4',
+            number: inv.invoice_id,
+            headLines: [
+                'Date: ' + dmy(inv.issue_date || inv.created_date),
+                inv.due_date ? 'Due: ' + dmy(inv.due_date) : '',
+                inv.reference ? 'Ref: ' + inv.reference : '',
+                inv.source_quote_number ? 'Quote: ' + inv.source_quote_number : '',
+                booked && inv.sale_number ? 'Sale: ' + inv.sale_number : ''
+            ].filter(Boolean),
+            stamp: VelzenixPro.invoices._stamp(inv),
+            afterTotal: booked ? [
+                { label: VelzenixPro.i18n.t('lang_paid', 'Paid'), value: VelzenixPro.invoices._pdfMoney(inv.paid_amount) },
+                { label: VelzenixPro.i18n.t('lang_balance_due_2', 'BALANCE DUE'), value: VelzenixPro.invoices._pdfMoney(inv.balance), bold: true }
+            ] : []
+        };
+    },
+    _withDoc: function (use) {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { VelzenixPro.alert('warning', VelzenixPro.i18n.t('lang_open_an_invoice_first', 'Open an invoice first.')); return; }
+        Promise.all([VelzenixPro.lazy.load('jspdf'), VelzenixPro.printSettings ? VelzenixPro.printSettings.ready() : null]).then(function () {
+            var C = (window.jspdf && typeof window.jspdf.jsPDF === 'function') ? window.jspdf.jsPDF
+                : (typeof window.jsPDF === 'function') ? window.jsPDF
+                : (typeof window.jspdf === 'function') ? window.jspdf : null;
+            if (!C) { VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_pdf_tools_not_loaded_refresh_and_retry', 'PDF tools not loaded - refresh and retry.')); return; }
+            var src = VelzenixPro.local.get('branchimage');
+            var done = false;
+            var go = function (logo) {
+                if (done) { return; }
+                done = true;
+                use(VelzenixPro.quotes._buildPdf(C, inv, VelzenixPro.quotes._seller(), logo, VelzenixPro.invoices._pdfOpts(inv)));
+            };
+            if (!src || src === 'store.png') { go(null); return; }
+            var img = new Image();
+            img.onload = function () {
+                try {
+                    var cv = document.createElement('canvas');
+                    cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+                    cv.getContext('2d').drawImage(img, 0, 0);
+                    go({ data: cv.toDataURL('image/png'), w: img.naturalWidth, h: img.naturalHeight });
+                } catch (e) { go(null); }
+            };
+            img.onerror = function () { go(null); };
+            setTimeout(function () { go(null); }, 1500);
+            img.src = src;
+        }).catch(function () {
+            VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_document_prepare_failed', 'Could not prepare the document. Check print settings and try again.'));
+        });
+    },
+    printNow: function () {
+        VelzenixPro.invoices._withDoc(function (doc) {
+            VelzenixPro.printPdfDocument(doc, (VelzenixPro.invoices._current || {}).invoice_id || 'invoice',
+                VelzenixPro.i18n.t('lang_allow_pop_ups_so_the_invoice_can_print', 'Allow pop-ups so the invoice can print.'), 'invoice');
+        });
+    },
+    print: function () {
+        var inv = VelzenixPro.invoices._current || {};
+        VelzenixPro.invoices._withDoc(function (doc) {
+            doc.save((inv.invoice_id || 'invoice').toLowerCase() + '.pdf');
+        });
+    },
+    emailInvoice: function () {
+        var inv = VelzenixPro.invoices._current || {};
+        VelzenixPro.reportExport.email('invoices_view_body', {
+            title: (inv.status === 'draft' ? VelzenixPro.i18n.t('lang_proforma_invoice', 'Proforma invoice ') : VelzenixPro.i18n.t('lang_invoice_3', 'Invoice ')) + (inv.invoice_id || ''),
+            filename: (inv.invoice_id || 'invoice').toLowerCase(),
+            to: inv.customer_email || ''
+        }, VelzenixPro.invoices._withDoc);
+    },
+    shareLink: function (then) {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { if (then) { then(null); } return; }
+        VelzenixPro.invoices._withDoc(function (doc) {
+            var b64 = String(doc.output('datauristring')).split(',')[1] || '';
+            VelzenixPro.post({
+                url: 'invoices/' + inv._id + '/share',
+                data: JSON.stringify({ pdf_base64: b64 })
+            }, function (r) {
+                if (r.type !== 'success' || !r.data || !r.data.url) {
+                    VelzenixPro.alert(r.type === 'success' ? 'error' : r.type, r.message || 'Could not create the link');
+                    if (then) { then(null); }
+                    return;
+                }
+                inv.share = { url: r.data.url, rev: r.data.rev };
+                if (then) { then(r.data.url); return; }
+                var url = r.data.url;
+                var copied = function () { VelzenixPro.alert('success', 'Link copied - paste it anywhere. ' + url); };
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(url).then(copied, function () { window.prompt('Copy the invoice link:', url); });
+                } else {
+                    window.prompt('Copy the invoice link:', url);
+                }
+            }, function (xhr) {
+                var resp = {}; try { resp = JSON.parse(xhr.responseText); } catch (e) { /* plain */ }
+                VelzenixPro.alert('warning', resp.message || 'Could not create the link');
+                if (then) { then(null); }
+            });
+        });
+    },
+    whatsappInvoice: function () {
+        var inv = VelzenixPro.invoices._current || {};
+        var shop = VelzenixPro.local.get('branchname') || 'Our shop';
+        var openWa = function (msg) { window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank'); };
+        var owed = VelzenixPro.invoices._booked(inv) ? Number(inv.balance || 0) : Number(inv.total || 0);
+        var head = (inv.status === 'draft' ? VelzenixPro.i18n.t('lang_proforma_invoice', 'Proforma invoice ') : VelzenixPro.i18n.t('lang_invoice_3', 'Invoice ')) + (inv.invoice_id || '') + ' from ' + shop
+            + '\nTotal: ' + Number(inv.total || 0).toFixed(2)
+            + (inv.status === 'paid' ? '\nPaid - thank you' : '\nBalance due: ' + owed.toFixed(2)
+                + (inv.due_date ? ' by ' + new Date(inv.due_date).toLocaleDateString('en-IN') : ''));
+        VelzenixPro.invoices.shareLink(function (url) {
+            if (url) {
+                openWa(head + '\n\nView or download the invoice:\n' + url);
+                return;
+            }
+            openWa(head + '\n\nItems:\n' + (inv.items || []).map(function (l) {
+                return '- ' + l.item_name + ' x' + l.qty + ' = ' + Number(l.line_total || 0).toFixed(2);
+            }).join('\n'));
+        });
+    },
+
+    /* --------------------------------------------------------- lifecycle -- */
+    /* Issue: the proforma becomes the bill. The SERVER books the sale - stock
+       moves, tax is recorded, the numbers freeze - and the page shows what
+       it now owes. One confirmation, because it is the one step that cannot
+       be edited back. */
+    issue: function () {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { return; }
+        if (!window.confirm('Issue invoice ' + (inv.invoice_id || '') + '? Stock and tax are recorded and the numbers are frozen.')) { return; }
+        VelzenixPro.post({ url: 'invoices/' + inv._id + '/issue', data: '{}' }, function (r) {
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success') {
+                VelzenixPro.invoices.showDetails(String(inv._id));
+                VelzenixPro.invoices.load(true);
+                VelzenixPro.invoices.loadSummary();
+            }
+        }, function (xhr) {
+            var resp = {}; try { resp = JSON.parse(xhr.responseText); } catch (e) { /* plain */ }
+            VelzenixPro.alert('error', resp.message || 'Could not issue the invoice');
+        });
+    },
+    /* Re-read the sale: the mirror is written on every sale save, but a
+       shop that edited the sale on another till wants to see it now. */
+    sync: function () {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { return; }
+        VelzenixPro.post({ url: 'invoices/' + inv._id + '/transition', data: JSON.stringify({ action: 'sync' }) }, function (r) {
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success') { VelzenixPro.invoices.showDetails(String(inv._id)); VelzenixPro.invoices.loadSummary(); }
+        });
+    },
+    cancel: function () {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { return; }
+        var reason = window.prompt('Cancel invoice ' + (inv.invoice_id || '') + '? A short reason is kept on the document (optional).', '');
+        if (reason === null) { return; }
+        VelzenixPro.post({ url: 'invoices/' + inv._id + '/transition', data: JSON.stringify({ action: 'cancel', reason: reason }) }, function (r) {
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success') { VelzenixPro.invoices.showDetails(String(inv._id)); VelzenixPro.invoices.loadSummary(); }
+        });
+    },
+    remove: function () {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { return; }
+        if (!window.confirm('Delete invoice ' + (inv.invoice_id || '') + ' permanently? This cannot be undone.')) { return; }
+        VelzenixPro.request({ method: 'DELETE', url: 'invoices/' + inv._id, data: '{}' }, function (r) {
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success') { hasher.setHash('invoices'); VelzenixPro.invoices.showDataTablePage(); }
+        }, function () { VelzenixPro.alert('error', VelzenixPro.i18n.t('lang_could_not_delete_the_invoice', 'Could not delete the invoice')); });
+    },
+    /* Record payment: the strip asks how much (the balance, or less), how,
+       and with what reference; the sale behind the invoice is paid down and
+       the document follows. On a draft the server issues it first. */
+    payOpen: function () {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { return; }
+        var due = VelzenixPro.invoices._booked(inv) ? Number(inv.balance || 0) : Number(inv.total || 0);
+        $('#ie_pay_amount').val(due.toFixed(2));
+        $('#ie_pay_balance').html(VelzenixPro.invoices._money(due));
+        $('#ie_pay_reference').val('');
+        $('#invoices_pay_strip').show();
+        $('#ie_pay_amount').focus().select();
+    },
+    payClose: function () { $('#invoices_pay_strip').hide(); },
+    payConfirm: function () {
+        var inv = VelzenixPro.invoices._current;
+        if (!inv) { return; }
+        var amount = parseFloat($('#ie_pay_amount').val());
+        if (!(amount > 0)) { VelzenixPro.alert('warning', VelzenixPro.i18n.t('lang_enter_the_amount_received', 'Enter the amount received.')); return; }
+        var $btn = $('#ie_pay_confirm').prop('disabled', true);
+        VelzenixPro.post({
+            url: 'invoices/' + inv._id + '/payment',
+            data: JSON.stringify({ amount: amount, method: $('#ie_pay_method').val() || '', reference: $.trim($('#ie_pay_reference').val()) })
+        }, function (r) {
+            $btn.prop('disabled', false);
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success') {
+                $('#invoices_pay_strip').hide();
+                VelzenixPro.invoices.showDetails(String(inv._id));
+                VelzenixPro.invoices.load(true);
+                VelzenixPro.invoices.loadSummary();
+            }
+        }, function (xhr) {
+            $btn.prop('disabled', false);
+            var resp = {}; try { resp = JSON.parse(xhr.responseText); } catch (e) { /* plain */ }
+            VelzenixPro.alert('error', resp.message || 'Could not record the payment');
+        });
+    },
+    /* From the quote page: the quote's numbers become an invoice, the quote
+       is stamped invoiced, and the new document opens. */
+    fromQuote: function (quoteId) {
+        if (!quoteId) { return; }
+        VelzenixPro.post({ url: 'invoices/from-quote/' + quoteId, data: '{}' }, function (r) {
+            VelzenixPro.alert(r.type, r.message);
+            if (r.type === 'success' && r.data && r.data.id) { hasher.setHash('invoices/' + r.data.id); }
+        }, function (xhr) {
+            var resp = {}; try { resp = JSON.parse(xhr.responseText); } catch (e) { /* plain */ }
+            VelzenixPro.alert('error', resp.message || 'Could not create the invoice');
+        });
+    },
+
+    /* --------------------------------------------- born on the sale screen -- */
+    saveFromSale: function () {
+        try {
+            var lines = $('#sales_new_items_table tbody tr').map(function () {
+                var itemid = $(this).find(':nth-child(9)').text();
+                if (!itemid) { return null; }
+                return {
+                    item_id: $('#addSalesLineItemId_' + itemid).text(),
+                    item_name: $('#addSalesLineItemName_' + itemid).text(),
+                    barcode_id: $('#addSalesLineItemBarcodeId_' + itemid).text(),
+                    qty: parseFloat($('#touchsale_item_qty' + itemid).val()) || 1,
+                    unit_price: parseFloat(String($('#addSalesLineItemPrice_' + itemid).text()).replace(/,/g, '')) || 0
+                };
+            }).get().filter(Boolean);
+            if (!lines.length) { VelzenixPro.alert('warning', VelzenixPro.i18n.t('lang_add_at_least_one_item_then_save_the_invoic', 'Add at least one item, then save the invoice.')); return false; }
+            var payload = {
+                items: lines,
+                customer_id: $('#sales_new_customer_id').val() || '',
+                customer_name: $('#sales_new_customer_name').val() || '',
+                customer_phone: $('#sales_new_customer_phone').val() || '',
+                customer_address: $('#sales_new_customer_address').val() || '',
+                customer_gstin: $('#sales_new_customer_gst_number').val() || '',
+                total: parseFloat(String($('#grand_total').val() || '').replace(/,/g, '')) || 0
+            };
+            VelzenixPro.post({ url: 'invoices', data: JSON.stringify(payload) }, function (r) {
+                if (r.type !== 'success') { VelzenixPro.alert(r.type, r.message); return; }
+                VelzenixPro.alert('success', 'Invoice ' + ((r.data && r.data.invoice_id) || '') + ' saved');
+                // the invoice holds the lines now - the cart clears quietly;
+                // nothing is booked until the invoice is issued
+                VelzenixPro.sales.clear.cartItems(false);
+                if (r.data && r.data.id) { hasher.setHash('invoices/' + r.data.id + '/edit'); }
+            }, function (xhr) {
+                var resp = {}; try { resp = JSON.parse(xhr.responseText); } catch (e) { /* plain */ }
+                VelzenixPro.alert('error', resp.message || 'Could not save the invoice');
+            });
+        } catch (e) {
+            VelzenixPro.alert('error', 'Invoice could not be built: ' + e.message);
+        }
+        return false;
+    }
+};
+
+/* The shared filter bar, mounted on first use (same rules as quotes). */
+VelzenixPro.invoices.mountFilters = function () {
+    if (VelzenixPro.invoices._filterMounted) { return; }
+    if (!$('#invoices_filter_panel').length) { return; }
+    VelzenixPro.listFilter.mount({
+        key: 'invoices',
+        inlineSearchHint: 'Search invoices',
+        showStatusChip: true,
+            partyFilter: 'customers',
+            rows: '#invoices_list_rows',
+            onRefresh: function () { return VelzenixPro.invoices.load(true); },
+        container: '#invoices_filter_panel',
+        button: '#invoices_filter_btn',
+        searchPlaceholder: VelzenixPro.i18n.t('lang_search_customer_or_invoice', 'Search customer or invoice #'),
+        defaultPreset: 'today',
+        dateField: VelzenixPro.i18n.t('lang_created', 'Created'),
+        searchFields: [
+            { value: 'all', label: VelzenixPro.i18n.t('lang_all_fields', 'All fields') },
+            { value: 'invoice_id', label: VelzenixPro.i18n.t('lang_invoice_2', 'Invoice #') },
+            { value: 'customer_name', label: VelzenixPro.i18n.t('lang_newcustomer_title', 'Customer') }
+        ],
+        typeahead: 'customer',
+        typeaheadField: 'customer_name',
+        onChange: function (params, state) {
+            VelzenixPro.invoices._paintChips((state.extra && state.extra.status) || '');
+            VelzenixPro.invoices.load();
+        }
+    });
+    VelzenixPro.listSort.mount('invoices', {
+        options: [
+            { v: 'due_asc', l: VelzenixPro.i18n.t('lang_due_soonest_first', 'Due: soonest first'), i: 'clock' },
+            { v: 'due_desc', l: VelzenixPro.i18n.t('lang_due_latest_first', 'Due: latest first'), i: 'calendar' },
+            { v: 'balance_desc', l: VelzenixPro.i18n.t('lang_largest_balance_first', 'Largest balance first'), i: 'arrow-down' },
+            { v: 'total_desc', l: VelzenixPro.i18n.t('lang_highest_amount_first', 'Highest amount first'), i: 'arrow-down' },
+            { v: 'total_asc', l: VelzenixPro.i18n.t('lang_lowest_amount_first', 'Lowest amount first'), i: 'arrow-up' }
+        ],
+        onChange: function () { VelzenixPro.invoices.load(); }
+    });
+    VelzenixPro.invoices._filterMounted = true;
+};
+VelzenixPro.invoices._paintChips = function (status) {
+    VelzenixPro.invoices._status = status || '';
+    var lit = $('.invoices-chip').filter(function () {
+        return String($(this).data('status') || '') === String(status || '');
+    }).first();
+    $('#invoices_status_dd').text(lit.length ? $.trim(lit.text()) : 'All');
+};
+
+$(document).on('click', '#invoices_filter_btn', function () {
+    VelzenixPro.invoices.mountFilters();
+    VelzenixPro.listFilter.toggle('invoices');
+});
+$(document).on('click', '.invoices-row', function () {
+    hasher.setHash('invoices/' + $(this).data('id'));
+});
+$(document).on('click', '#invoices_view_close', function () {
+    hasher.setHash('invoices');
+    VelzenixPro.invoices.showDataTablePage();
+});
+$(document).on('input', '#invoices_view_body .q-edit', function () {
+    $('#inv_save_edits').show();
+});
+$(document).on('click', '#invoices_rail_toggle', function () {
+    $('#invoices_new .contentbar').toggleClass('rail-collapsed');
+});
+$(document).on('click', '.invoices-chip', function () {
+    VelzenixPro.invoices.mountFilters();
+    VelzenixPro.listFilter.setExtra('invoices', 'status', $(this).data('status') || '');
+});
+$(document).on('click', '#ie_pay_confirm', function () { VelzenixPro.invoices.payConfirm(); });
+$(document).on('click', '#ie_pay_cancel', function () { VelzenixPro.invoices.payClose(); });
+
+/* ---- Invoice editor wiring: state follows every keystroke ---- */
+$(document).on('input change', '#ie_lines input, #ie_lines select', function () {
+    var i = $(this).closest('tr').data('i');
+    var ed = VelzenixPro.invoices._ed;
+    if (!ed || !ed.lines[i]) { return; }
+    var l = ed.lines[i];
+    var $t = $(this);
+    if ($t.hasClass('qe-l-name')) { l.item_name = $t.val(); }
+    else if ($t.hasClass('qe-l-desc')) { l.description = $t.val(); }
+    else if ($t.hasClass('qe-l-qty')) { l.qty = $t.val(); }
+    else if ($t.hasClass('qe-l-price')) { l.unit_price = $t.val(); }
+    else if ($t.hasClass('qe-l-dtype')) { l.dtype = $t.val(); }
+    else if ($t.hasClass('qe-l-dval')) { l.dval = $t.val(); }
+    VelzenixPro.invoices.edRecalc();
+});
+$(document).on('change', '#ie_lines .qe-l-taxsel', function () {
+    var i = $(this).closest('tr').data('i');
+    var ed = VelzenixPro.invoices._ed;
+    if (!ed || !ed.lines[i]) { return; }
+    var $opt = $(this).find('option:selected');
+    ed.lines[i].tax_value = Number($opt.val()) || 0;
+    ed.lines[i].tax_name = $opt.data('name') || '';
+    if (!ed.lines[i].tax_type) { ed.lines[i].tax_type = 'inclusive'; }
+    if (!(Number($opt.val()) > 0)) { ed.lines[i].tax_type = ''; }
+    VelzenixPro.invoices.edRender();
+});
+$(document).on('click', '#ie_lines .qe-l-taxflip', function () {
+    var i = $(this).closest('tr').data('i');
+    var ed = VelzenixPro.invoices._ed;
+    if (!ed || !ed.lines[i]) { return; }
+    ed.lines[i].tax_type = ed.lines[i].tax_type === 'exclusive' ? 'inclusive' : 'exclusive';
+    VelzenixPro.invoices.edRender();
+});
+$(document).on('click', '#ie_lines .qe-l-del', function () {
+    var i = $(this).closest('tr').data('i');
+    if (VelzenixPro.invoices._ed) { VelzenixPro.invoices._ed.lines.splice(i, 1); VelzenixPro.invoices.edRender(); }
+});
+$(document).on('input change', '#ie_charges input, #ie_charges select', function () {
+    var i = $(this).closest('.qe-charge').data('i');
+    var ed = VelzenixPro.invoices._ed;
+    if (!ed || !ed.charges[i]) { return; }
+    var c = ed.charges[i];
+    var $t = $(this);
+    if ($t.hasClass('qe-c-name')) { c.name = $t.val(); }
+    else if ($t.hasClass('qe-c-type')) { c.type = $t.val(); }
+    else if ($t.hasClass('qe-c-val')) { c.value = $t.val(); }
+    else if ($t.hasClass('qe-c-sign')) { c.sign = Number($t.val()); }
+    VelzenixPro.invoices.edRecalc();
+});
+$(document).on('click', '#ie_charges .qe-c-del', function () {
+    var i = $(this).closest('.qe-charge').data('i');
+    if (VelzenixPro.invoices._ed) { VelzenixPro.invoices._ed.charges.splice(i, 1); VelzenixPro.invoices.edRender(); }
+});
+$(document).on('click', '.ie-due-chip', function () {
+    var days = Number($(this).data('days')) || 0;
+    var dt = new Date(Date.now() + days * 86400000);
+    $('#ie_due_date').val(dt.toISOString().slice(0, 10));
+    $('.ie-due-chip').removeClass('btn-primary').addClass('btn-secondary-rgba');
+    $(this).removeClass('btn-secondary-rgba').addClass('btn-primary');
+    VelzenixPro.invoices.edRecalc();
+});
+$(document).on('input', '#ie_due_date', function () {
+    $('.ie-due-chip').removeClass('btn-primary').addClass('btn-secondary-rgba');
+});
+$(document).on('input change', '#ie_disc_type, #ie_disc_value, #ie_cust_name, #ie_cust_phone, #ie_cust_email, #ie_cust_gstin, #ie_cust_address, #ie_payment, #ie_bank, #ie_terms, #ie_notes, #ie_due_date, #ie_reference', function () {
+    VelzenixPro.invoices.edRecalc();
+});
+$(function () {
+    if ($.fn.autocomplete) {
+        $('#ie_item_search').autocomplete({
+            deferRequestBy: 120,
+            lookup: function (query, done) {
+                VelzenixPro.get({ url: 'items/getOnlineItemsAjaxList', data: 'query=' + query + '&type=normal' }, function (response) {
+                    var suggestions = [];
+                    ((response && response.suggestions) || []).forEach(function (d) {
+                        suggestions.push({ value: d.item_name || d.value || '', data: d });
+                    });
+                    done({ suggestions: suggestions });
+                });
+            },
+            onSelect: function (s2) {
+                $('#ie_item_search').val('');
+                var d = s2.data || {};
+                var id = d.item_id || d.id;
+                if (id) { VelzenixPro.invoices.edAddItem(String(id), d.item_name || d.name || s2.value || ''); }
+            },
+            autoSelectFirst: true,
+            triggerSelectOnValidInput: false
+        });
+        $('#ie_cust_search').autocomplete({
+            deferRequestBy: 120,
+            lookup: function (query, done) {
+                VelzenixPro.get({ url: 'customers/getCustomersAjaxList', data: 'query=' + query }, function (response) {
+                    var suggestions = [];
+                    ((response && response.suggestions) || []).forEach(function (d) {
+                        suggestions.push({ value: d.name || '', data: d });
+                    });
+                    done({ suggestions: suggestions });
+                });
+            },
+            onSelect: function (s2) {
+                var d = s2.data || {};
+                $('#ie_cust_search').val('');
+                if (VelzenixPro.invoices._ed) { VelzenixPro.invoices._ed.customer_id = String(d.id || ''); }
+                $('#ie_cust_name').val(d.name || '');
+                $('#ie_cust_phone').val(d.phone || '');
+                $('#ie_cust_email').val(d.email || '');
+                $('#ie_cust_gstin').val(d.gst_number || '');
+                $('#ie_cust_address').val(d.address || '');
+                VelzenixPro.invoices.edRecalc();
+            },
+            autoSelectFirst: true,
+            triggerSelectOnValidInput: false
+        });
+    }
+    /* The Save-as-invoice button on the sale screen follows its feature
+       switch, live - the same gate the quote button uses. */
+    var applyInvoicesGate = function () {
+        var on = VelzenixPro.invoices._on();
+        var $wrap = $('#saveInvoiceButton').closest('span[data-toggle="tooltip"]');
+        try { $wrap.tooltip('hide'); } catch (e) { /* tooltip not initialised */ }
+        ($wrap.length ? $wrap : $('#saveInvoiceButton')).toggle(on);
+        $('#saveInvoiceButton').toggle(on);
+    };
+    applyInvoicesGate();
+    $(window).on('hashchange storage', applyInvoicesGate);
+});

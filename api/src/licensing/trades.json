@@ -1,0 +1,20 @@
+{
+  "sections": {
+    "restaurant": ["#/kot_v2", "#/settings/tableorder", "#/settings/kioskmachine", "#/settings/captainapp", "#/settings/deliverypartners", "#/billingoutlets"],
+    "online":     ["#/onlineorders", "#/settings/onlineordering", "#/settings/webshop"],
+    "demo":       ["#/settings/demodata"],
+    "extensions": ["#/extensions"],
+    "integrations": ["#/settings/integrations"],
+    "ai":         ["#/askvelzenix", "#/settings/ai"],
+    "updates":    ["#/settings/updates"],
+    "devices":    ["#/settings/devices"],
+    "expiry":     ["#/expiryreport"],
+    "cloud":      ["#/settings/cloudsync"]
+  },
+  "trades": {
+    "clothing":   { "label": "Clothing & Fashion",       "restaurant": false, "hide": ["restaurant", "online", "demo", "ai", "cloud", "expiry"] },
+    "retail":     { "label": "General Retail / Grocery", "restaurant": false, "hide": ["restaurant", "online", "demo", "ai", "cloud"] },
+    "restaurant": { "label": "Restaurant & Cafe",        "restaurant": true,  "hide": ["demo", "ai", "cloud"] },
+    "all":        { "label": "All features",             "restaurant": true,  "hide": [] }
+  }
+}

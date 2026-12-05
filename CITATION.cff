@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+message: >-
+  If you use Velzenix POS in research, cite the exact release or commit you
+  evaluated together with these project metadata.
+title: Velzenix POS
+type: software
+abstract: >-
+  Velzenix POS is zero-price, offline-first open source POS and billing software
+  for retail shops and restaurants. Velzenix's own source is AGPL-3.0-only.
+  Release packages include separately licensed components, including MongoDB
+  Community Server under SSPL-1.0. Its primary API and database run on the shop
+  computer or on a server you control, with optional external payment, cloud,
+  and integration dependencies.
+authors:
+  - name: Velzenix Infotech
+repository-code: https://github.com/Velzenix/POS
+url: https://www.velzenix.com/
+license: AGPL-3.0-only
+version: 1.9.2
+date-released: 2026-10-01
+keywords:
+  - point of sale
+  - POS software
+  - open source POS
+  - offline POS
+  - online/offline POS
+  - offline-first
+  - retail
+  - restaurant
+  - inventory management
+  - billing software

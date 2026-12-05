@@ -1,0 +1,432 @@
+; Velzenix - Custom NSIS Installer Script
+; This script is included during the installation process
+
+; Let electron-builder control compression of its already archived payload.
+; Solid recompression breaks its installer-size validation and slows extraction.
+SetDatablockOptimize on
+
+; The file list stays visible - a shop watching an installer that says nothing
+; for two minutes assumes it has hung.
+;
+; Colours are ink on white rather than the green-on-black this used to be. That
+; scheme reads as a terminal from 1998, and the setup wizard is the first thing
+; anyone sees of this product. Foreground first, then background.
+!define MUI_INSTFILESPAGE_COLORS "1F2937 FFFFFF"
+!define MUI_INSTFILESPAGE_PROGRESSBAR "smooth"
+
+; Wording on the welcome and finish pages. The defaults are electron-builder's
+; generic strings; a shop installing a till reads these once, and they are the
+; only chance to say what this is and what to expect.
+;
+; $\r$\n is NSIS's line break. It has to reach makensis as those characters -
+; writing a real carriage return here ends the string early and the build fails
+; with "unterminated string".
+; THE SAME SCRIPT IS COMPILED TWICE: once for the installer, once for the
+; uninstaller (electron-builder defines BUILD_UNINSTALLER for the second
+; pass). These page texts used to be defined once, so the uninstaller's
+; finish page announced "Velzenix is installed" at the end of an uninstall.
+; Owner: "i saw message like pos installed on the end while uninstalled."
+!ifdef BUILD_UNINSTALLER
+  !define MUI_WELCOMEPAGE_TITLE "Remove Velzenix"
+  !define MUI_WELCOMEPAGE_TEXT "This removes the Velzenix application from this computer.$\r$\n$\r$\nChoose which business data, hardware settings and backups to keep on the next screen.$\r$\n$\r$\nClose any running copy of Velzenix before continuing."
+  !define MUI_FINISHPAGE_TITLE "Velzenix is removed"
+  !define MUI_FINISHPAGE_TEXT "$VELZENIX_REMOVAL_SUMMARY"
+!else
+  !define MUI_WELCOMEPAGE_TITLE "Welcome to Velzenix"
+  !define MUI_WELCOMEPAGE_TEXT "Velzenix is a point of sale that works without internet. Your sales, stock and customers stay on this computer.$\r$\n$\r$\nSetup installs the application and its database. The first launch takes a few minutes while the database is prepared; later launches take seconds.$\r$\n$\r$\nClose any running copy of Velzenix before continuing."
+  ; Kept short on purpose. MUI gives the finish page a fixed text area above the
+  ; "run now" checkbox and silently clips whatever does not fit - the first
+  ; version of this ended mid-sentence at "your data is on this".
+  !define MUI_FINISHPAGE_TITLE "Velzenix is installed"
+  !define MUI_FINISHPAGE_TEXT "The first launch prepares the database and opens the setup wizard, where you name your shop and create an administrator account.$\r$\n$\r$\nKeep that password safe. Your data lives on this machine."
+  !define MUI_FINISHPAGE_RUN_TEXT "Start Velzenix now"
+!endif
+
+
+
+
+; Ensure install/uninstall details (file list) are always visible
+ShowInstDetails show
+ShowUninstDetails show
+
+; common.nsh is loaded after this include and sets nevershow. Override it
+; in the late header hook, after electron-builder has declared its pages.
+!macro customHeader
+  ShowInstDetails show
+  ShowUninstDetails show
+!macroend
+
+Var VELZENIX_REPAIR_MODE
+Var VELZENIX_START_MENU_FOLDER
+Var VELZENIX_KEEP_BUSINESS
+Var VELZENIX_KEEP_HARDWARE
+Var VELZENIX_KEEP_BACKUPS
+Var VELZENIX_BUSINESS_CHECK
+Var VELZENIX_HARDWARE_CHECK
+Var VELZENIX_REMOVE_ALL_CHECK
+Var VELZENIX_BACKUPS_CHECK
+Var VELZENIX_REMOVAL_SUMMARY
+Var VELZENIX_POWERSHELL
+!include nsDialogs.nsh
+!include LogicLib.nsh
+!include x64.nsh
+; electron-builder loads custom includes before its assisted UI template.
+; Our page functions use MUI_HEADER_TEXT while this file is parsed.
+!include MUI2.nsh
+
+; Velzenix stores its runtime and user-specific data under the current profile.
+; Force per-user installation and skip the redundant all-users/current-user page.
+!macro customInstallMode
+  StrCpy $isForceCurrentInstall "1"
+!macroend
+
+; Add a Start Menu folder selection step after the install-location page.
+; Existing branding, icons, install logic, and finish page remain unchanged.
+!macro customPageAfterChangeDir
+  !define MUI_STARTMENUPAGE_DEFAULTFOLDER "Velzenix"
+  !define MUI_STARTMENUPAGE_REGISTRY_ROOT "HKCU"
+  !define MUI_STARTMENUPAGE_REGISTRY_KEY "Software\Velzenix"
+  !define MUI_STARTMENUPAGE_REGISTRY_VALUENAME "Start Menu Folder"
+  !insertmacro MUI_PAGE_STARTMENU Velzenix $VELZENIX_START_MENU_FOLDER
+!macroend
+
+; Detect same-machine repair/install-over-existing before files are replaced
+!macro customInit
+  StrCpy $VELZENIX_REPAIR_MODE "0"
+  IfFileExists "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0 repair_mode_done
+    StrCpy $VELZENIX_REPAIR_MODE "1"
+  repair_mode_done:
+  ; Preserve legacy uploaded images BEFORE the old uninstaller replaces binaries.
+  IfFileExists "$INSTDIR\resources\api\uploads\*" 0 uploads_migration_done
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\migrate-uploads.ps1 "${BUILD_RESOURCES_DIR}\migrate-uploads.ps1"
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\migrate-uploads.ps1" -Source "$INSTDIR\resources\api\uploads" -Destination "$APPDATA\velzenix\uploads"'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+      MessageBox MB_OK|MB_ICONSTOP "Could not preserve uploaded images. Setup has stopped before replacing the application. $1" /SD IDOK
+      Abort
+    ${EndIf}
+  uploads_migration_done:
+!macroend
+
+; Custom installation messages
+!macro customInstall
+  ; What the shop is getting, on the line above the progress bar while the
+  ; last of the install finishes.
+  ;
+  ; textonly writes to that line without adding to the file list, so it reads
+  ; as status rather than log noise. Nothing here sleeps: padding the install
+  ; to make a message linger would trade a slower setup for a prettier one,
+  ; which is the wrong way round.
+  SetDetailsPrint textonly
+  DetailPrint "Preparing your database and setting up the till..."
+  SetDetailsPrint both
+  DetailPrint "========================================="
+  DetailPrint "Velzenix Installation Starting"
+  DetailPrint "Installation started at: $\r$\n"
+  DetailPrint "========================================="
+
+  StrCmp $VELZENIX_REPAIR_MODE "1" repair_mode_detected normal_install_mode
+  repair_mode_detected:
+    DetailPrint "REPAIR MODE DETECTED"
+    DetailPrint "Repairing Velzenix application files..."
+    DetailPrint "Database and backups will be kept."
+    Goto install_mode_done
+  normal_install_mode:
+    DetailPrint "INSTALL/UPDATE MODE"
+  install_mode_done:
+  IfSilent setup_review_done
+    CreateDirectory "$APPDATA\velzenix"
+    FileOpen $0 "$APPDATA\velzenix\.setup-review" w
+    FileWrite $0 "manual-install"
+    FileClose $0
+  setup_review_done:
+  
+  ; ── Close any running instance of Velzenix before installing ──
+  DetailPrint "[TIME CHECK] Step 1 START: Process termination"
+  
+  ; Kill all possible process names (fast mode)
+  DetailPrint "Terminating running instances..."
+  nsExec::ExecToLog 'taskkill /F /IM "Velzenix.exe" /T'
+  nsExec::ExecToLog 'taskkill /F /IM "velzenix.exe" /T'
+  
+  ; Minimal wait for process termination
+  DetailPrint "Waiting 500ms for process cleanup..."
+  Sleep 500
+  
+  DetailPrint "[TIME CHECK] Step 1 COMPLETE: Process termination done"
+
+  DetailPrint "[TIME CHECK] Step 2 START: File extraction"
+  DetailPrint "Installing Velzenix files..."
+  DetailPrint "Target: $INSTDIR"
+  DetailPrint "This may take 10-60 seconds depending on disk speed..."
+  
+  ; Note: File extraction happens here automatically by NSIS
+  ; We can't add timing in the middle, but we'll time before/after
+  
+  DetailPrint "[TIME CHECK] Step 3 START: Shortcuts creation"
+  
+  DetailPrint "Creating desktop shortcut..."
+  CreateShortcut "$DESKTOP\Velzenix.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\resources\app.ico" 0
+  
+  DetailPrint "Creating start menu shortcut..."
+  ; electron-builder creates its default link before customInstall. Replace only
+  ; that Start Menu link with the folder selected on the wizard page.
+  Delete "$newStartMenuLink"
+  RMDir "$SMPROGRAMS\Velzenix"
+  !insertmacro MUI_STARTMENU_WRITE_BEGIN Velzenix
+    CreateDirectory "$SMPROGRAMS\$VELZENIX_START_MENU_FOLDER"
+    CreateShortcut "$SMPROGRAMS\$VELZENIX_START_MENU_FOLDER\Velzenix.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\resources\app.ico" 0
+    StrCpy $newStartMenuLink "$SMPROGRAMS\$VELZENIX_START_MENU_FOLDER\Velzenix.lnk"
+    StrCpy $launchLink "$newStartMenuLink"
+    WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" MenuDirectory "$VELZENIX_START_MENU_FOLDER"
+  !insertmacro MUI_STARTMENU_WRITE_END
+  CreateDirectory "$DOCUMENTS\Velzenix-Backups"
+  !insertmacro MUI_STARTMENU_WRITE_BEGIN Velzenix
+    CreateShortcut "$SMPROGRAMS\$VELZENIX_START_MENU_FOLDER\Open Velzenix Backups.lnk" "$WINDIR\explorer.exe" "$DOCUMENTS\Velzenix-Backups"
+  !insertmacro MUI_STARTMENU_WRITE_END
+  
+  DetailPrint "[TIME CHECK] Step 3 COMPLETE: Shortcuts created"
+  
+  DetailPrint "[TIME CHECK] Step 4 START: Registry configuration"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Velzenix" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  DetailPrint "[TIME CHECK] Step 4 COMPLETE: Registry configured"
+  
+  DetailPrint "========================================="
+  DetailPrint "Installation completed successfully!"
+  DetailPrint "Total time: Check timestamps above"
+  DetailPrint "========================================="
+  
+  ; Auto-restart app after update installation (silent mode only)
+  DetailPrint "[TIME CHECK] Step 5 START: Auto-restart check"
+  
+  ; Check if installer is running in silent mode (update scenario)
+  ; Silent mode = auto-update from running app
+  ; Normal mode = user manually installing
+  IfSilent is_silent_update is_manual_install
+  
+  is_silent_update:
+    DetailPrint "SILENT UPDATE MODE - Auto-restart enabled"
+    DetailPrint "Waiting 1 second before app launch..."
+    Sleep 1000
+    DetailPrint "[TIME CHECK] Step 6 START: App launch"
+    DetailPrint "Launching: $INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    
+    ; Use Exec to launch app in background (detached process)
+    ; This ensures app starts and continues running after installer exits
+    Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
+    
+    DetailPrint "[TIME CHECK] Step 6 COMPLETE: App launched successfully"
+    DetailPrint "App is now running in background"
+    DetailPrint "Installer will close automatically in 2 seconds"
+    Sleep 2000
+    Goto end_restart_check
+  
+  is_manual_install:
+    StrCmp $VELZENIX_REPAIR_MODE "1" is_manual_repair is_manual_fresh_install
+
+  is_manual_repair:
+    DetailPrint "REPAIR MODE - Auto-restart enabled"
+    DetailPrint "Waiting 1 second before app launch..."
+    Sleep 1000
+    DetailPrint "[TIME CHECK] Step 6 START: Repair app launch"
+    DetailPrint "Launching: $INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
+    DetailPrint "[TIME CHECK] Step 6 COMPLETE: Repaired app launched successfully"
+    DetailPrint "Database was kept. Shortcuts were recreated."
+    Goto end_restart_check
+
+  is_manual_fresh_install:
+    DetailPrint "MANUAL INSTALL - User will launch app manually"
+    DetailPrint "Click desktop shortcut or start menu to launch Velzenix"
+  
+  end_restart_check:
+  DetailPrint "[TIME CHECK] Installation process finished"
+!macroend
+
+; Preserve everything during silent upgrades. The normal uninstall has three
+; independent keep choices, matching the desktop setup design.
+!macro customUnInit
+  StrCpy $VELZENIX_KEEP_BUSINESS "1"
+  StrCpy $VELZENIX_KEEP_HARDWARE "1"
+  StrCpy $VELZENIX_KEEP_BACKUPS "1"
+  StrCpy $VELZENIX_REMOVAL_SUMMARY "The application was removed. Business data, hardware settings and backups were kept."
+!macroend
+
+!macro customUnWelcomePage
+  !insertmacro MUI_UNPAGE_WELCOME
+  UninstPage custom un.VelzenixDataPage un.VelzenixDataLeave
+!macroend
+
+!ifdef BUILD_UNINSTALLER
+Function un.VelzenixDataPage
+  IfSilent 0 +2
+    Abort
+  !insertmacro MUI_HEADER_TEXT "Remove Velzenix?" "The application will be removed. Choose what to keep."
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateCheckbox} 0 0u 100% 18u "Remove all local data"
+  Pop $VELZENIX_REMOVE_ALL_CHECK
+  ${NSD_OnClick} $VELZENIX_REMOVE_ALL_CHECK un.VelzenixRemoveAllClick
+  ${NSD_CreateCheckbox} 0 24u 100% 18u "Keep business data"
+  Pop $VELZENIX_BUSINESS_CHECK
+  ${NSD_SetState} $VELZENIX_BUSINESS_CHECK $VELZENIX_KEEP_BUSINESS
+  ${NSD_OnClick} $VELZENIX_BUSINESS_CHECK un.VelzenixKeepClick
+  ${NSD_CreateLabel} 14u 42u 95% 14u "Sales, stock, customers and pending changes."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 58u 100% 18u "Keep hardware settings"
+  Pop $VELZENIX_HARDWARE_CHECK
+  ${NSD_SetState} $VELZENIX_HARDWARE_CHECK $VELZENIX_KEEP_HARDWARE
+  ${NSD_OnClick} $VELZENIX_HARDWARE_CHECK un.VelzenixKeepClick
+  ${NSD_CreateLabel} 14u 76u 95% 14u "Scales, printers and kitchen screens."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 94u 100% 18u "Keep saved backups"
+  Pop $VELZENIX_BACKUPS_CHECK
+  ${NSD_SetState} $VELZENIX_BACKUPS_CHECK $VELZENIX_KEEP_BACKUPS
+  ${NSD_OnClick} $VELZENIX_BACKUPS_CHECK un.VelzenixKeepClick
+  ${NSD_CreateLabel} 0 116u 100% 22u "Cloud data stays unchanged. Unchecked local data is permanently deleted. No extra backup is created."
+  Pop $0
+  Call un.VelzenixSyncRemoveAll
+  nsDialogs::Show
+FunctionEnd
+
+Function un.VelzenixRemoveAllClick
+  Pop $0
+  ${NSD_GetState} $VELZENIX_REMOVE_ALL_CHECK $1
+  ${If} $1 == ${BST_CHECKED}
+    StrCpy $1 ${BST_UNCHECKED}
+  ${Else}
+    StrCpy $1 ${BST_CHECKED}
+  ${EndIf}
+  ${NSD_SetState} $VELZENIX_BUSINESS_CHECK $1
+  ${NSD_SetState} $VELZENIX_HARDWARE_CHECK $1
+  ${NSD_SetState} $VELZENIX_BACKUPS_CHECK $1
+FunctionEnd
+
+Function un.VelzenixKeepClick
+  Pop $0
+  Call un.VelzenixSyncRemoveAll
+FunctionEnd
+
+Function un.VelzenixSyncRemoveAll
+  ${NSD_GetState} $VELZENIX_BUSINESS_CHECK $1
+  ${NSD_GetState} $VELZENIX_HARDWARE_CHECK $2
+  ${NSD_GetState} $VELZENIX_BACKUPS_CHECK $3
+  ${If} $1 == ${BST_UNCHECKED}
+  ${AndIf} $2 == ${BST_UNCHECKED}
+  ${AndIf} $3 == ${BST_UNCHECKED}
+    ${NSD_SetState} $VELZENIX_REMOVE_ALL_CHECK ${BST_CHECKED}
+  ${Else}
+    ${NSD_SetState} $VELZENIX_REMOVE_ALL_CHECK ${BST_UNCHECKED}
+  ${EndIf}
+FunctionEnd
+
+Function un.VelzenixDataLeave
+  ${NSD_GetState} $VELZENIX_BUSINESS_CHECK $VELZENIX_KEEP_BUSINESS
+  ${NSD_GetState} $VELZENIX_HARDWARE_CHECK $VELZENIX_KEEP_HARDWARE
+  ${NSD_GetState} $VELZENIX_BACKUPS_CHECK $VELZENIX_KEEP_BACKUPS
+  StrCpy $VELZENIX_REMOVAL_SUMMARY "Cloud data unchanged.$\r$\n"
+  ${If} $VELZENIX_KEEP_BUSINESS == 1
+    StrCpy $VELZENIX_REMOVAL_SUMMARY "$VELZENIX_REMOVAL_SUMMARY$\r$\nBusiness data: kept"
+  ${Else}
+    StrCpy $VELZENIX_REMOVAL_SUMMARY "$VELZENIX_REMOVAL_SUMMARY$\r$\nBusiness data: permanently removed from this computer"
+  ${EndIf}
+  ${If} $VELZENIX_KEEP_HARDWARE == 1
+    StrCpy $VELZENIX_REMOVAL_SUMMARY "$VELZENIX_REMOVAL_SUMMARY$\r$\nHardware settings: kept"
+  ${Else}
+    StrCpy $VELZENIX_REMOVAL_SUMMARY "$VELZENIX_REMOVAL_SUMMARY$\r$\nHardware settings: deleted"
+  ${EndIf}
+  ${If} $VELZENIX_KEEP_BACKUPS == 1
+    StrCpy $VELZENIX_REMOVAL_SUMMARY "$VELZENIX_REMOVAL_SUMMARY$\r$\nSaved backups: kept"
+  ${Else}
+    StrCpy $VELZENIX_REMOVAL_SUMMARY "$VELZENIX_REMOVAL_SUMMARY$\r$\nSaved backups: deleted"
+  ${EndIf}
+  ${If} $VELZENIX_KEEP_BUSINESS == 1
+  ${AndIf} $VELZENIX_KEEP_HARDWARE == 1
+  ${AndIf} $VELZENIX_KEEP_BACKUPS == 1
+    Return
+  ${EndIf}
+  MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Apply these choices?$\r$\n$VELZENIX_REMOVAL_SUMMARY$\r$\n$\r$\nUnchecked local data will be permanently removed. No extra backup will be created. Continue?" /SD IDNO IDYES +2
+    Abort
+FunctionEnd
+
+Function un.VelzenixApplyData
+  IfSilent 0 +2
+    Return
+  ; NSIS is 32-bit. Its default PowerShell cannot inspect a running 64-bit
+  ; application's executable path, so use the native host for this check.
+  StrCpy $VELZENIX_POWERSHELL "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${RunningX64}
+    StrCpy $VELZENIX_POWERSHELL "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+  SetDetailsView show
+  SetDetailsPrint both
+  DetailPrint "Applying your data choices..."
+  nsExec::ExecToLog '"$VELZENIX_POWERSHELL" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\resources\setup-data.ps1" -DataRoot "$APPDATA\velzenix" -BackupsRoot "$DOCUMENTS\Velzenix-Backups" -RecoveryRoot "$DOCUMENTS\Velzenix-Recovery" -AppExecutable "$INSTDIR\${APP_EXECUTABLE_FILENAME}" -HardwareManifest "$INSTDIR\resources\setup-hardware-files.json" -KeepBusiness $VELZENIX_KEEP_BUSINESS -KeepHardware $VELZENIX_KEEP_HARDWARE -KeepBackups $VELZENIX_KEEP_BACKUPS'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_OK|MB_ICONSTOP "Removal stopped. See the details above for the error. Your selected cleanup may be incomplete." /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
+; Custom uninstallation steps
+!macro customUnInstall
+  ; Apply choices only when uninstall starts, so Back/Cancel on earlier pages
+  ; cannot change data. This hook runs before electron-builder removes files.
+  Call un.VelzenixApplyData
+  DetailPrint "Removing Velzenix..."
+  DetailPrint "Removing startup launcher..."
+  
+  ; Remove from Windows startup registry
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Velzenix"
+  ReadRegStr $0 HKCU "Software\Velzenix" "Start Menu Folder"
+  StrCmp $0 "" 0 +2
+    StrCpy $0 "Velzenix"
+  Delete "$SMPROGRAMS\$0\Open Velzenix Backups.lnk"
+  RMDir "$SMPROGRAMS\$0"
+  DeleteRegValue HKCU "Software\Velzenix" "Start Menu Folder"
+  DeleteRegKey /ifempty HKCU "Software\Velzenix"
+  
+  ; Data choices were applied before application removal.
+!macroend
+
+; Shell plugins may change the shell context. Never rely on that context for
+; the final registration cleanup of this per-user installation. Keep a live
+; installation registered, and do not remove another installation's entry.
+!macro VELZENIX_VERIFY_REMOVAL
+  IfFileExists "$INSTDIR\${APP_EXECUTABLE_FILENAME}" velzenix_removal_failed
+  ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+  ${If} $0 != ""
+  ${AndIf} $0 != $INSTDIR
+    Goto velzenix_removal_failed
+  ${EndIf}
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCT_NAME}"
+  ${If} $0 == "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCT_NAME}"
+  ${EndIf}
+  DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"
+  DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"
+  ClearErrors
+  EnumRegValue $0 HKCU "${UNINSTALL_REGISTRY_KEY}" 0
+  IfErrors 0 velzenix_removal_failed
+  ClearErrors
+  EnumRegValue $0 HKCU "${INSTALL_REGISTRY_KEY}" 0
+  IfErrors velzenix_removal_verified velzenix_removal_failed
+  velzenix_removal_failed:
+    SetErrorLevel 1
+    Abort "Removal is incomplete. Close the application and run the installer to repair it, then retry removal."
+  velzenix_removal_verified:
+    DetailPrint "Application removal and Windows registration verified."
+!macroend
+
+; Runs after electron-builder's file, shortcut and registration cleanup. A
+; failure must not reach the successful finish page.
+!macro customUnInstallSection
+  Section "un.Verify removal"
+    !insertmacro check64BitAndSetRegView
+    !insertmacro VELZENIX_VERIFY_REMOVAL
+  SectionEnd
+!macroend

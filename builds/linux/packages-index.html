@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Velzenix packages</title>
+<body style="font:15px/1.6 system-ui;max-width:640px;margin:60px auto;padding:0 20px;color:#16203a">
+<h1>Velzenix package repository</h1>
+<p>Signed installers for the <a href="https://www.velzenix.com/">Velzenix open source POS and billing software</a>.</p>
+<pre style="background:#f4f6fa;padding:14px;border-radius:8px;overflow-x:auto">curl -fsSL https://packages.velzenix.com/gpg.key \
+  | sudo gpg --dearmor -o /usr/share/keyrings/velzenix.gpg
+echo "deb [signed-by=/usr/share/keyrings/velzenix.gpg] https://packages.velzenix.com/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/velzenix.list
+sudo apt update &amp;&amp; sudo apt install velzenix</pre>
+<p>Source code and releases: <a href="https://github.com/Velzenix/POS">github.com/Velzenix/POS</a>.</p>
+</body>

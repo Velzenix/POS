@@ -1,0 +1,6 @@
+owner: Velzenix
+repo: POS
+provider: github
+releaseType: release
+private: true
+updaterCacheDirName: velzenix-updater
