@@ -14037,7 +14037,7 @@ class SalesRepository {
       (branchDoc && branchDoc.license) || BaseModel.license,
       { reseed, period, numberingContext }
     );
-    return this.buildDocNumber('S', branchId, n, {
+    return this.buildDocNumber(prefix, branchId, n, {
       fallbackPrefix: prefix,
       period: period.label,
       numberingContext,

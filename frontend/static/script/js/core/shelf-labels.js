@@ -1,4 +1,4 @@
-/* One label renderer for single-item, bulk, roll and A4 printing. */
+﻿/* One label renderer for single-item, bulk, roll and A4 printing. */
 (function (root, factory) {
     'use strict';
     var api = factory(root);
@@ -64,8 +64,17 @@
     function label(doc, item, s, barcode) {
         if (!Number.isFinite(item.label_price)) throw Error(item.name + ': ' + (item.label_price_error || 'A fixed price is required.'));
         var div = doc.createElement('div'); div.className = 'sl-label'; var P=function(id){try{var e=root.document.getElementById(id);return e?Number(e.value)||0:0;}catch(_){return 0;}}; var T=function(id){return 'transform:translate('+P('sl-'+id+'-x')+'px,'+P('sl-'+id+'-y')+'px)';};
+        if (s.dumbbellMrp) {
+            div.style.cssText += ';flex-direction:row;justify-content:flex-start;align-items:center;padding:.5mm 1mm;gap:0'; div.style.paddingLeft = (1 + (s.padLeft || 0)) + 'mm';
+            var mkEnd = function (txt, size, txt2) { var end = doc.createElement('div'); end.style.cssText = 'width:' + (s.padHalf || 26) + 'mm;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden'; [txt, txt2].filter(Boolean).forEach(function (t) { var p = doc.createElement('p'); p.textContent = t; p.style.cssText = 'margin:0;line-height:1.1;white-space:nowrap;font-family:' + s.font + ';font-size:' + (t.indexOf('MRP:') === 0 ? (s.padMrpSize || 13) : Math.min(size + 4, t.length > 9 ? 11 : 13)) + 'px;font-weight:700'; end.appendChild(p); }); return end; };
+            var codeTxt = String(item.sku || item.item_code || (String(item.name || '').split(' - ')[1] || '').trim() || item.barcode_id || '').replace(/^SD-/i, '');
+            var mrpVal = Number(item.mrp_price) > 0 ? Number(item.mrp_price) : item.label_price;
+            var catTxt = String(item.category_name || (item.category && item.category.name) || item.category || '').trim(); var leftEnd = mkEnd('', s.fontSize || 9, ''); if (item.barcode_id) { var bsvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg'); bsvg.style.cssText = 'display:block;width:' + (s.padBarW || 22) + 'mm;height:' + (s.padBarH || 13) + 'px'; leftEnd.appendChild(bsvg); barcode(bsvg, String(item.barcode_id), { format: s.format, width: s.barWidth || 1, height: s.padBarH || 13, margin: 0, displayValue: false, lineColor: s.ink, background: s.background }); } var codeP = doc.createElement('p'); codeP.textContent = codeTxt; codeP.style.cssText = 'margin:1px 0 0;line-height:1.1;white-space:nowrap;font-family:' + s.font + ';font-size:' + (s.padCodeSize || 11) + 'px;font-weight:700'; leftEnd.appendChild(codeP); leftEnd.style.transform = 'translate(' + (s.padCodeX || 0) + 'px,' + (s.padY || 0) + 'px)'; div.appendChild(leftEnd);
+            var rightEnd = mkEnd('MRP: ' + Number(mrpVal).toFixed(2), s.priceSize || 11, ''); rightEnd.style.transform = 'translate(' + (s.padMrpX || 0) + 'px,' + (s.padY || 0) + 'px)'; var nameP=doc.createElement('p'); nameP.textContent=String(item.name||'').replace(/\s*-\s*[A-Za-z]{1,4}-[A-Za-z0-9]+\s*$/,'').replace(/\s+[A-Za-z]{1,4}-[A-Za-z0-9]+\s*$/,'').trim().toUpperCase(); nameP.style.cssText='margin:0;line-height:1.05;white-space:nowrap;font-family:'+s.font+';font-size:'+(s.padNameSize||11)+'px;font-weight:700'; rightEnd.insertBefore(nameP,rightEnd.firstChild); div.appendChild(rightEnd);
+            return div;
+        }
         if (s.dumbbell) { var P=function(id){try{var e=root.document.getElementById(id);return e?Number(e.value)||0:0;}catch(_){return 0;}}; var T=function(id){return ';transform:translate('+P('sl-'+id+'-x')+'px,'+P('sl-'+id+'-y')+'px)';};
-            div.style.cssText += ';flex-direction:row;justify-content:space-between;align-items:center;padding:.5mm 1mm;gap:0';
+            div.style.cssText += ';flex-direction:row;justify-content:flex-start;align-items:center;padding:.5mm 1mm;gap:0';
             var left = doc.createElement('div'), right = doc.createElement('div');
             left.style.cssText = 'width:29mm;flex:none;text-align:center;overflow:visible'+T('bar');
             right.style.cssText = 'width:29mm;flex:none;height:100%;display:flex;flex-direction:column;justify-content:center;overflow:visible;font-family:'+s.font; right.style.textAlign=s.align;
@@ -77,9 +86,9 @@
                 var code = doc.createElement('p'); code.textContent = String(item.sku||item.item_code||(String(item.name||'').split(' - ')[1]||'').trim()||item.barcode_id).replace(/^SD-/i,''); code.style.cssText='line-height:1;'+T('code').slice(1)+';margin:'+(s.textMargin||0)+'px 0 0;font-size:'+(s.fontSize||7)+'px;font-weight:'+((s.fontOptions||'').includes('bold')?700:400)+';font-style:'+((s.fontOptions||'').includes('italic')?'italic':'normal'); left.appendChild(code);
             }
             if (s.shop) { var sh = doc.createElement('p'); sh.style.cssText='line-height:.95;'+T('shop').slice(1)+';margin:0;font-size:'+(s.shopSize||7)+'px;font-weight:'+(s.shopBold?700:400); sh.textContent = s.shop; right.appendChild(sh); }
-            var nm = doc.createElement('p'); nm.className = 'sl-name'; nm.textContent = String(item.name||'').replace(/\s*-\s*[A-Za-z]{1,4}-[A-Za-z0-9]+\s*$/,'').replace(/\s+[A-Za-z]{1,4}-[A-Za-z0-9]+\s*$/,'').trim(); nm.style.cssText='line-height:.95;'+T('name').slice(1)+';margin:0;font-size:'+(s.nameSize||8)+'px;font-weight:'+(s.nameBold?700:400); right.appendChild(nm);
+            var nm = doc.createElement('p'); nm.className = 'sl-name'; nm.textContent = String(item.name||'').replace(/\s*-\s*[A-Za-z]{1,4}-[A-Za-z0-9]+\s*$/,'').replace(/\s+[A-Za-z]{1,4}-[A-Za-z0-9]+\s*$/,'').trim().toUpperCase(); nm.style.cssText='line-height:.95;'+T('name').slice(1)+';margin:0;font-size:'+(s.nameSize||8)+'px;font-weight:'+(s.nameBold?700:400); right.appendChild(nm);
             var pr = doc.createElement('p'); pr.className = 'sl-price'; pr.style.cssText='line-height:.95;'+T('price').slice(1)+';margin:0;font-size:'+(s.priceSize||11)+'px;font-weight:'+(s.priceBold?700:400);
-            pr.textContent = (s.pricePrefix === 'mrp' ? 'MRP ' : s.pricePrefix === 'symbol' ? s.currency + ' ' : '') + item.label_price.toFixed(item.label_currency_digits ?? 2);
+            pr.textContent = 'MRP: ' + Number(Number(item.mrp_price) > 0 ? item.mrp_price : item.label_price).toFixed(2);
             right.appendChild(pr);
             var xp=[];if(s.manualSize)xp.push('Size '+s.manualSize);if(s.xSku&&(item.sku||item.item_code||item.code))xp.push(item.sku||item.item_code||item.code);if(s.xCategory&&(item.category_name||item.category))xp.push(item.category_name||item.category);if(s.xSize&&(item.variant_value||item.size||item.variant_name||item.variant))xp.push(item.variant_value||item.size||item.variant_name||item.variant);if(s.xUnit&&(item.unit_name||item.unit))xp.push(item.unit_name||item.unit);if(s.xRack&&((item.stock_locations&&item.stock_locations[0])||item.rack||item.location))xp.push((item.stock_locations&&item.stock_locations[0])||item.rack||item.location);if(s.xBatch&&(item.batch_no||item.batch))xp.push('Batch '+(item.batch_no||item.batch));if(s.xVendor&&(item.supplier_name||item.vendor_name||item.supplier||item.vendor))xp.push(item.supplier_name||item.vendor_name||item.supplier||item.vendor);if(s.xOffer&&Number(item.mrp_price)>Number(item.label_price))xp.push(Math.round((1-item.label_price/item.mrp_price)*100)+'% OFF');if(s.xTax)xp.push('Incl. of all taxes');if(s.xCustom)xp.push(s.xCustom);if(s.mfg&&item.items_mfg_date)xp.push('MFG '+String(item.items_mfg_date).split(' ')[0]);if(s.exp&&item.items_expiry_date)xp.push('EXP '+String(item.items_expiry_date).split(' ')[0]);if(s.address)xp.push(s.address);if(s.date)xp.push(s.printedDate);if(xp.length){var sk=doc.createElement('p');sk.style.cssText=T('foot').slice(1)+';font-size:'+(s.footSize||7)+'px;font-weight:'+(s.footBold?700:400)+';line-height:1.1;margin:0;white-space:nowrap;overflow:hidden';sk.textContent=xp.join(' | ');right.appendChild(sk);}
             div.appendChild(left); div.appendChild(right);
@@ -172,7 +181,7 @@ if(s.xCustom)text(s.xCustom,'sl-foot');
     }
     function settings() {
         var s = {
-            paper: $('#sl-paper').val(), dumbbell: $('#sl-preset').val() === 'dumbbell', width: Number($('#sl-width').val()), height: Number($('#sl-height').val()),
+            paper: $('#sl-paper').val(), dumbbell: $('#sl-preset').val() === 'dumbbell', dumbbellMrp: $('#sl-preset').val() === 'dumbbellmrp', padHalf: Number($('#sl-pad-half').val()||26), padBarW: Number($('#sl-pad-barw').val()||22), padBarH: Number($('#sl-pad-barh').val()||13), padLeft: Number($('#sl-pad-left').val()||0), padCodeSize: Number($('#sl-pad-code-size').val()||11), padNameSize: Number($('#sl-pad-name-size').val()||11), padMrpSize: Number($('#sl-pad-mrp-size').val()||13), padCodeX: Number($('#sl-pad-code-x').val()||0), padMrpX: Number($('#sl-pad-mrp-x').val()||0), padY: Number($('#sl-pad-y').val()||0), width: Number($('#sl-width').val()), height: Number($('#sl-height').val()),
             margin: Number($('#sl-margin').val()), gap: Number($('#sl-gap').val()), start: Number($('#sl-start').val()), guides: $('#sl-guides').is(':checked'),
             font: $('#font').val(), fontSize: Number($('#bar-fontSize').val()), align: $('#view_print_lable .text-align.btn-primary').val() || 'center',
             fontOptions: $('#view_print_lable .font-option.btn-primary').map(function () { return this.value; }).get().join(' '),
@@ -274,7 +283,8 @@ if(s.xCustom)text(s.xCustom,'sl-foot');
         toy50: { paper: 'roll', width: 50, height: 35 },
         a4cloth: { paper: 'a4', width: 63, height: 33 },
         a4skin: { paper: 'a4', width: 48, height: 25 },
-        dumbbell: { paper: 'roll', width: 100, height: 15 }
+        dumbbell: { paper: 'roll', width: 100, height: 15 },
+        dumbbellmrp: { paper: 'roll', width: 100, height: 14.3 }
     };
     function capacityText(g) {
         return g.columns + ' ' + t('lang_sl_columns', 'columns') + ' × ' + g.rows + ' ' + t('lang_sl_rows', 'rows') + ' · ' + g.capacity + ' ' + t('lang_sl_per_sheet', 'labels per A4 sheet');
@@ -313,7 +323,7 @@ if(s.xCustom)text(s.xCustom,'sl-foot');
         var rawRoll = $('#sl-paper').val() === 'roll' && $('#sl-print-method').val() === 'thermal';
         $('#sl-cut-field').prop('hidden', !rawRoll);
         $('#sl-driver-cut-help').prop('hidden', rawRoll || $('#sl-paper').val() !== 'roll');
-        var matched = Object.keys(presets).find(function (key) {
+        var curPreset = $('#sl-preset').val(); var matched = (presets[curPreset] && ['paper','width','height','margin','gap'].every(function (field) { return presets[curPreset][field] === undefined || String(presets[curPreset][field]) === String($('#sl-' + field).val()); })) ? curPreset : Object.keys(presets).find(function (key) {
             return ['paper', 'width', 'height', 'margin', 'gap'].every(function (field) {
                 return presets[key][field] === undefined || String(presets[key][field]) === String($('#sl-' + field).val());
             });
