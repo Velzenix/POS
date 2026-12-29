@@ -1,4 +1,4 @@
-function itemHsnAvailable() {
+﻿function itemHsnAvailable() {
     return ['india', 'in', 'ind'].includes(String(VelzenixPro.local.get('country_setting') || '').trim().toLowerCase());
 }
 VelzenixPro.items = {
@@ -56,7 +56,7 @@ VelzenixPro.items = {
         if (variants) { target.text(t('lang_item_price_variants', 'Each variant uses its own price and discount.')); return; }
         if ($('#item_open_price').is(':checked')) { target.text(t('lang_item_price_open', 'Customer price is entered at the sale.')); return; }
         if (!$('#items_selling_price').val()) { target.text(t('lang_item_price_enter', 'Enter a selling price to see what the customer pays.')); return; }
-        target.text(t('lang_item_price_calculating', 'Checking price…'));
+        target.text(t('lang_item_price_calculating', 'Checking priceâ€¦'));
         var settings = {};
         try { settings = JSON.parse(VelzenixPro.local.get('general_settings') || '{}'); } catch (_) {}
         var taxOff = settings.module_tax_enable === false;
@@ -71,8 +71,8 @@ VelzenixPro.items = {
                 var p = response.data;
                 var unit = service ? ($('#item_service_unit').val() || 'fixed') : 'fixed';
                 var label = unit === 'hour' ? t('lang_item_pays_hour', 'Customer pays per hour: ') : unit === 'day' ? t('lang_item_pays_day', 'Customer pays per day: ') : t('lang_item_pays_one', 'Customer pays for one: ');
-                target.text(label + ' ' + (VelzenixPro.local.get('currencySign') || '') + ' ' + Number(p.total).toFixed(2) + ' · ' + t('lang_item_price_parts', 'Base − discount + tax: ') + ' ' + Number(p.base).toFixed(2) + ' − ' + Number(p.discount).toFixed(2) + ' + ' + Number(p.tax).toFixed(2));
-                target.attr('title', t('lang_item_price_basis', 'Base price − item discount + tax. Before sale-level offers, charges and rounding.'));
+                target.text(label + ' ' + (VelzenixPro.local.get('currencySign') || '') + ' ' + Number(p.total).toFixed(2) + ' Â· ' + t('lang_item_price_parts', 'Base âˆ’ discount + tax: ') + ' ' + Number(p.base).toFixed(2) + ' âˆ’ ' + Number(p.discount).toFixed(2) + ' + ' + Number(p.tax).toFixed(2));
+                target.attr('title', t('lang_item_price_basis', 'Base price âˆ’ item discount + tax. Before sale-level offers, charges and rounding.'));
             }, function () { if (seq === self._previewSequence) target.text(t('lang_item_price_unavailable', 'Price preview unavailable. Check the price and tax before saving.')); });
         }, 300);
     },
@@ -397,12 +397,12 @@ VelzenixPro.items = {
         var $host = $('#item_icon_choices');
         if (!$host.length || $host.children().length) { return; }
         var PALETTE = [
-            '🍛', '🍚', '🍜', '🍲', '🥘', '🍝', '🍕', '🍔', '🌯', '🥪', '🌮', '🥙',
-            '🍗', '🍖', '🥩', '🍤', '🐟', '🦀', '🥚', '🧀', '🍄', '🥔', '🌽', '🥬',
-            '🥞', '🫓', '🍞', '🥐', '🍟', '🍢', '🥟', '🍩', '🥗', '🫘', '🥣', '🍽️',
-            '☕', '🍵', '🥤', '🧃', '🥛', '🧋', '💧', '🍺', '🍷', '🍸', '🧉', '🍹',
-            '🍨', '🍰', '🍪', '🍫', '🍬', '🍮', '🍿', '🍯', '🧁', '🥧', '🍓', '🥭',
-            '🧼', '🧴', '🧻', '🪥', '🔋', '💡', '🖊️', '📒', '🛍️', '🧂', '🌾', '💊'
+            'ðŸ›', 'ðŸš', 'ðŸœ', 'ðŸ²', 'ðŸ¥˜', 'ðŸ', 'ðŸ•', 'ðŸ”', 'ðŸŒ¯', 'ðŸ¥ª', 'ðŸŒ®', 'ðŸ¥™',
+            'ðŸ—', 'ðŸ–', 'ðŸ¥©', 'ðŸ¤', 'ðŸŸ', 'ðŸ¦€', 'ðŸ¥š', 'ðŸ§€', 'ðŸ„', 'ðŸ¥”', 'ðŸŒ½', 'ðŸ¥¬',
+            'ðŸ¥ž', 'ðŸ«“', 'ðŸž', 'ðŸ¥', 'ðŸŸ', 'ðŸ¢', 'ðŸ¥Ÿ', 'ðŸ©', 'ðŸ¥—', 'ðŸ«˜', 'ðŸ¥£', 'ðŸ½ï¸',
+            'â˜•', 'ðŸµ', 'ðŸ¥¤', 'ðŸ§ƒ', 'ðŸ¥›', 'ðŸ§‹', 'ðŸ’§', 'ðŸº', 'ðŸ·', 'ðŸ¸', 'ðŸ§‰', 'ðŸ¹',
+            'ðŸ¨', 'ðŸ°', 'ðŸª', 'ðŸ«', 'ðŸ¬', 'ðŸ®', 'ðŸ¿', 'ðŸ¯', 'ðŸ§', 'ðŸ¥§', 'ðŸ“', 'ðŸ¥­',
+            'ðŸ§¼', 'ðŸ§´', 'ðŸ§»', 'ðŸª¥', 'ðŸ”‹', 'ðŸ’¡', 'ðŸ–Šï¸', 'ðŸ“’', 'ðŸ›ï¸', 'ðŸ§‚', 'ðŸŒ¾', 'ðŸ’Š'
         ];
         $host.html(PALETTE.map(function (icon) {
             return '<span class="icon-choice" style="width:32px;height:32px;display:inline-flex;'
@@ -538,7 +538,7 @@ VelzenixPro.items = {
                 });
                 var saleButton = $('<button type="button" class="btn btn-sm btn-light lf-sale-items">').appendTo(row);
                 function syncSale() {
-                    saleButton.toggle(!!(state.saleLabel || state.search)).text(state.saleLabel ? state.saleLabel + ' ×' : 'Items in sale');
+                    saleButton.toggle(!!(state.saleLabel || state.search)).text(state.saleLabel ? state.saleLabel + ' Ã—' : 'Items in sale');
                 }
                 row.find('.lf-q').on('input',function(){saleButton.toggle(!!(state.saleLabel || this.value.trim()));});
                 saleButton.on('click',function(){
@@ -559,7 +559,7 @@ VelzenixPro.items = {
                 var active = Object.keys(fields).find(function (k) { return state.extra[k]; });
                 var editor = $('<details class="lf-range">').appendTo(row);
                 var bounds = state.extra[active] || {};
-                $('<summary class="btn btn-sm btn-light border">').text(active ? fields[active] + ' ' + (bounds.$gte ?? '…') + ' – ' + (bounds.$lte ?? '…') : 'Range').appendTo(editor);
+                $('<summary class="btn btn-sm btn-light border">').text(active ? fields[active] + ' ' + (bounds.$gte ?? 'â€¦') + ' â€“ ' + (bounds.$lte ?? 'â€¦') : 'Range').appendTo(editor);
                 var form = $('<form class="p-2 bg-white border rounded">').appendTo(editor);
                 var field = $('<select aria-label="Range field" class="form-control">').appendTo(form);
                 Object.entries(fields).forEach(function (pair) { field.append($('<option>').val(pair[0]).text(pair[1])); });
@@ -953,7 +953,66 @@ VelzenixPro.items = {
             VelzenixPro.alert('error', resp.message || 'Could not delete this item');
         });
     },
-    _chrome: function () {
+    openBulkDelete: function () {
+        var esc = function (t) { return $('<span>').text(t == null ? '' : t).html(); };
+        if (!$('#bulk_delete_modal').length) {
+            $('body').append(
+            '<div class="modal fade" id="bulk_delete_modal" tabindex="-1" role="dialog"><div class="modal-dialog modal-lg" role="document"><div class="modal-content">'
+            + '<div class="modal-header"><h5 class="modal-title">Bulk delete items</h5><button type="button" class="close" data-dismiss="modal">&times;</button></div>'
+            + '<div class="modal-body"><input id="bulk_delete_search" class="form-control" placeholder="Search item name / SKU">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;margin:12px 0;"><label style="margin:0;"><input type="checkbox" id="bulk_delete_all"> Select all shown</label><strong id="bulk_delete_count">0 selected</strong></div>'
+            + '<div id="bulk_delete_rows" style="max-height:55vh;overflow:auto;border:1px solid #eee;border-radius:8px;padding:8px;">Loading...</div>'
+            + '<p class="text-danger" style="margin-top:10px;">Selected items will be deleted. This cannot be undone from this screen.</p></div>'
+            + '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>'
+            + '<button type="button" class="btn btn-danger" id="bulk_delete_submit" onclick="VelzenixPro.items.submitBulkDelete();">Delete selected</button></div>'
+            + '</div></div></div>');
+            $(document).on('input', '#bulk_delete_search', function () {
+                var q = String($(this).val() || '').toLowerCase();
+                $('.bulk-delete-row').each(function () { $(this).toggle($(this).text().toLowerCase().indexOf(q) > -1); });
+            });
+            $(document).on('change', '#bulk_delete_all', function () {
+                var on = $(this).is(':checked');
+                $('.bulk-delete-row:visible .bulk-delete-check').prop('checked', on);
+                VelzenixPro.items.bulkDeleteCount();
+            });
+            $(document).on('change', '.bulk-delete-check', function () { VelzenixPro.items.bulkDeleteCount(); });
+        }
+        $('#bulk_delete_search').val(''); $('#bulk_delete_all').prop('checked', false);
+        $('#bulk_delete_rows').html('Loading...'); $('#bulk_delete_count').text('0 selected');
+        $('#bulk_delete_modal').modal('show');
+        VelzenixPro.get({ url: 'items', data: { page: 1, limit: 1000, filters: JSON.stringify({}) } }, function (response) {
+            var list = ((response && response.data) || {}).list || [];
+            if (!list.length) { $('#bulk_delete_rows').html('<div class="text-muted">No items found.</div>'); return; }
+            var html = '';
+            list.forEach(function (r) {
+                html += '<label class="bulk-delete-row" style="display:flex;gap:10px;align-items:center;padding:8px;border-bottom:1px solid #f1f1f1;margin:0;cursor:pointer;">'
+                    + '<input type="checkbox" class="bulk-delete-check" value="' + esc(r._id) + '">'
+                    + '<span style="flex:1;">' + esc(r.name) + '</span>'
+                    + '<span class="text-muted">' + esc(r.itemid || '-') + '</span>'
+                    + '<span class="text-muted">' + esc(r.category_name || '-') + '</span></label>';
+            });
+            $('#bulk_delete_rows').html(html);
+        }, function () { $('#bulk_delete_rows').html('<div class="text-danger">Could not load items.</div>'); });
+    },
+    bulkDeleteCount: function () {
+        $('#bulk_delete_count').text($('.bulk-delete-check:checked').length + ' selected');
+    },
+    submitBulkDelete: function () {
+        var ids = $('.bulk-delete-check:checked').map(function () { return $(this).val(); }).get();
+        if (!ids.length) { VelzenixPro.alert('error', 'Select at least one item'); return; }
+        if (!window.confirm('Delete ' + ids.length + ' selected item(s)?')) { return; }
+        $('#bulk_delete_submit').prop('disabled', true).text('Deleting...');
+        VelzenixPro.request({ method: 'DELETE', url: 'items', data: JSON.stringify({ data: ids }) }, function (r) {
+            $('#bulk_delete_submit').prop('disabled', false).text('Delete selected');
+            $('#bulk_delete_modal').modal('hide');
+            VelzenixPro.alert(r.type || 'success', r.message || (ids.length + ' item(s) deleted'));
+            VelzenixPro.items.closeDoc(); VelzenixPro.items.loadList(1);
+        }, function (xhr) {
+            $('#bulk_delete_submit').prop('disabled', false).text('Delete selected');
+            var resp = {}; try { resp = jQuery.parseJSON(xhr.responseText) || {}; } catch (e) {}
+            VelzenixPro.alert('error', resp.message || 'Could not delete selected items');
+        });
+    },    _chrome: function () {
         VelzenixPro.HideSideBarModal();
         $('.page_loader,#osk-container').hide();
         $('.nav-link-active,.tab-pane-active,.dropdown-item').removeClass('active');
@@ -1407,7 +1466,7 @@ VelzenixPro.items = {
                         // colliding one to the next free number - say so instead
                         // of saving silently under a different SKU.
                         if (typedSku && data.itemid && String(data.itemid) !== typedSku) {
-                            VelzenixPro.alert('info', 'Saved with SKU ' + data.itemid + ' — ' + typedSku + ' was already taken');
+                            VelzenixPro.alert('info', 'Saved with SKU ' + data.itemid + ' â€” ' + typedSku + ' was already taken');
                         }
                         VelzenixPro.items.addItemButton();
                         VelzenixPro.items.loadSelectUnit();
@@ -1616,7 +1675,7 @@ VelzenixPro.items = {
         $('#item_view_units').text(unit);
         var locations = Array.isArray(data.stock_locations) ? data.stock_locations : [];
         $('#item_view_locations_row').prop('hidden', !locations.length);
-        $('#item_view_stock_locations').text(locations.join(' · '));
+        $('#item_view_stock_locations').text(locations.join(' Â· '));
         if (!itemHsnAvailable() || response.data.tax_method === 'default') {
             $('.item-taxdefault').show();
             $('.item-hsntax').hide();
@@ -2287,7 +2346,7 @@ VelzenixPro.items = {
                     VelzenixPro.post({ url: 'items/catalogue-sharing', data: JSON.stringify({ branches: answer.value.branches, ids: selected.length ? selected : undefined }) }, function (result) {
                         if (result.type !== 'success') return VelzenixPro.alert('error', result.message);
                         var data = result.data;
-                        swal({ title: VelzenixPro.i18n.t('lang_branch_update_results', 'Branch update results'), html: '<p>' + data.updated + ' updated · ' + data.created + ' created · ' + data.conflicts.length + ' conflicts</p>' + data.conflicts.map(function (c) { var b = policy.branches.find(function (v) { return v.id === c.branchId; }); return '<p>' + esc(c.item) + ' — ' + esc(b ? b.name : c.branchId) + ': ' + esc(c.message) + '</p>'; }).join('') });
+                        swal({ title: VelzenixPro.i18n.t('lang_branch_update_results', 'Branch update results'), html: '<p>' + data.updated + ' updated Â· ' + data.created + ' created Â· ' + data.conflicts.length + ' conflicts</p>' + data.conflicts.map(function (c) { var b = policy.branches.find(function (v) { return v.id === c.branchId; }); return '<p>' + esc(c.item) + ' â€” ' + esc(b ? b.name : c.branchId) + ': ' + esc(c.message) + '</p>'; }).join('') });
                     });
                 }
                 if (answer.value.enabled === policy.enabled) apply({ type: 'success' });
@@ -4251,7 +4310,7 @@ VelzenixPro.itemdetails = {
                             const label = /^[A-Z]{3}$/.test(group.currencyCode || '') ? group.currencyCode : currency;
                             const digits = Number.isInteger(group.currencyDigits) && group.currencyDigits >= 0 && group.currencyDigits <= 4 ? group.currencyDigits : 2;
                             return label + ' ' + (Number(group[field]) || 0).toFixed(digits);
-                        }).join(' · ') || currency + ' 0.00';
+                        }).join(' Â· ') || currency + ' 0.00';
                         $('.item_details_saletotalvalue').text(formatTotals('total'));
                         $('.item_details_returntotalvalue').text(formatTotals('return_total'));
                     }
@@ -6293,7 +6352,7 @@ $(document).ready(function () {
 // Inventory review includes hidden products; sales endpoints exclude them.
 VelzenixPro.items.availability = function () {
     $('#product-availability-dialog').remove();
-    var modal = $('<div class="modal fade" id="product-availability-dialog" tabindex="-1" role="dialog"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title"><lang class="lang_product_availability">Product availability</lang></h5><button type="button" class="close" data-dismiss="modal" aria-label="Close" data-t-aria-label="lang_close_title">×</button></div><div class="modal-body"><form><label><lang class="lang_scan_barcode_or_search_products">Scan barcode or search products</lang></label><div class="input-group"><input class="form-control" aria-label="Scan barcode or search products" data-t-aria-label="lang_scan_barcode_or_search_products"><div class="input-group-append"><button class="btn btn-primary" type="submit"><i class="feather icon-search"></i> Search</button></div></div></form><p class="mt-3">Show or hide products on the sales screen. Search for a product, change “Available for sale”, then review and save. Hiding a product keeps its stock and sales history.</p><div class="availability-status" role="status"></div><div class="availability-rows"></div><div class="availability-preview"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-dismiss="modal"><lang class="lang_close_title">Close</lang></button><button class="btn btn-outline-primary availability-review" type="button" hidden><lang class="lang_review_changes">Review changes</lang></button><button class="btn btn-primary availability-confirm" type="button" hidden><lang class="lang_confirm_changes">Confirm changes</lang></button></div></div></div></div>').appendTo('body');
+    var modal = $('<div class="modal fade" id="product-availability-dialog" tabindex="-1" role="dialog"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title"><lang class="lang_product_availability">Product availability</lang></h5><button type="button" class="close" data-dismiss="modal" aria-label="Close" data-t-aria-label="lang_close_title">Ã—</button></div><div class="modal-body"><form><label><lang class="lang_scan_barcode_or_search_products">Scan barcode or search products</lang></label><div class="input-group"><input class="form-control" aria-label="Scan barcode or search products" data-t-aria-label="lang_scan_barcode_or_search_products"><div class="input-group-append"><button class="btn btn-primary" type="submit"><i class="feather icon-search"></i> Search</button></div></div></form><p class="mt-3">Show or hide products on the sales screen. Search for a product, change â€œAvailable for saleâ€, then review and save. Hiding a product keeps its stock and sales history.</p><div class="availability-status" role="status"></div><div class="availability-rows"></div><div class="availability-preview"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-dismiss="modal"><lang class="lang_close_title">Close</lang></button><button class="btn btn-outline-primary availability-review" type="button" hidden><lang class="lang_review_changes">Review changes</lang></button><button class="btn btn-primary availability-confirm" type="button" hidden><lang class="lang_confirm_changes">Confirm changes</lang></button></div></div></div></div>').appendTo('body');
     var rows = [], changes = [], requestId = '', busy = false, permitted = false;
     var status = modal.find('.availability-status'), list = modal.find('.availability-rows');
     status.text(VelzenixPro.i18n.t('lang_search_by_product_name_sku_or_barcode_to_g', 'Search by product name, SKU or barcode to get started.'));
@@ -6319,15 +6378,15 @@ VelzenixPro.items.availability = function () {
                 var card = $('<div class="border rounded p-3 mb-2"></div>').appendTo(list);
                 if (r.image && /^(https?:\/\/|\/uploads\/)/.test(r.image)) $('<img width="48" height="48" class="mr-2" alt="">').attr('src', r.image).appendTo(card);
                 $('<strong></strong>').text(r.name).appendTo(card);
-                $('<p></p>').text('SKU: ' + (r.sku || '—') + ' · Barcode: ' + [r.barcode].concat(r.barcodes || []).filter(Boolean).join(', ')).appendTo(card);
-                $('<p></p>').text('Price including tax: ' + (Math.round(r.price * (r.taxInclusive ? 1 : 1 + r.taxBps / 10000)) / 100).toFixed(2) + ' · Stock: ' + (r.quantity === null ? '—' : r.quantity / 1000) + ' ' + r.unit + ' · Supplier: ' + (r.supplierName || '—')).appendTo(card);
+                $('<p></p>').text('SKU: ' + (r.sku || 'â€”') + ' Â· Barcode: ' + [r.barcode].concat(r.barcodes || []).filter(Boolean).join(', ')).appendTo(card);
+                $('<p></p>').text('Price including tax: ' + (Math.round(r.price * (r.taxInclusive ? 1 : 1 + r.taxBps / 10000)) / 100).toFixed(2) + ' Â· Stock: ' + (r.quantity === null ? 'â€”' : r.quantity / 1000) + ' ' + r.unit + ' Â· Supplier: ' + (r.supplierName || 'â€”')).appendTo(card);
                 var label = $('<label class="d-flex align-items-center"></label>').appendTo(card);
                 $('<input type="checkbox" class="mr-2">').attr('data-item-id', r.id).prop('checked', r.availableForSale !== false).prop('disabled', !permitted).appendTo(label);
                 label.append(document.createTextNode('Available for sale'));
             });
         }, function () { status.text(VelzenixPro.i18n.t('lang_could_not_reach_server_no_changes_confirme', 'Could not reach server. No changes confirmed.')); });
     }
-    modal.find('form').on('submit', function (e) { e.preventDefault(); if (busy) return; rows = []; list.empty(); resetReview(); status.text('Searching products…'); load(''); });
+    modal.find('form').on('submit', function (e) { e.preventDefault(); if (busy) return; rows = []; list.empty(); resetReview(); status.text('Searching productsâ€¦'); load(''); });
     modal.find('.availability-review').on('click', function () {
         if (busy || !permitted) return;
         changes = []; var preview = modal.find('.availability-preview').empty();
@@ -6335,7 +6394,7 @@ VelzenixPro.items.availability = function () {
             var available = list.find('input[data-item-id="' + r.id + '"]').prop('checked');
             if (available !== (r.availableForSale !== false)) {
                 changes.push({itemId:r.id, available:available, revision:r.availabilityRevision || ''});
-                $('<p class="font-weight-bold"></p>').text(r.name + ' · ' + r.sku + ' · ' + r.id + ': ' + (r.availableForSale === false ? VelzenixPro.i18n.t('lang_hidden', 'Hidden') : VelzenixPro.i18n.t('lang_available', 'Available')) + ' → ' + (available ? VelzenixPro.i18n.t('lang_available', 'Available') : VelzenixPro.i18n.t('lang_hidden', 'Hidden'))).appendTo(preview);
+                $('<p class="font-weight-bold"></p>').text(r.name + ' Â· ' + r.sku + ' Â· ' + r.id + ': ' + (r.availableForSale === false ? VelzenixPro.i18n.t('lang_hidden', 'Hidden') : VelzenixPro.i18n.t('lang_available', 'Available')) + ' â†’ ' + (available ? VelzenixPro.i18n.t('lang_available', 'Available') : VelzenixPro.i18n.t('lang_hidden', 'Hidden'))).appendTo(preview);
             }
         });
         requestId = 'availability-' + Array.from(crypto.getRandomValues(new Uint8Array(16))).map(function (v) { return v.toString(16).padStart(2, '0'); }).join('');
@@ -6344,7 +6403,7 @@ VelzenixPro.items.availability = function () {
     });
     modal.find('.availability-confirm').on('click', function () {
         if (busy || !changes.length || !permitted) return;
-        busy = true; modal.find('button,input').prop('disabled', true); status.text('Waiting for server confirmation…');
+        busy = true; modal.find('button,input').prop('disabled', true); status.text('Waiting for server confirmationâ€¦');
         VelzenixPro.post({url:'mobile/v1/inventory/availability', data:JSON.stringify({id:requestId, changes:changes})}, function (result) {
             busy = false; modal.find('button,input').prop('disabled', false);
             if (!Array.isArray(result.results)) { status.text(VelzenixPro.i18n.t('lang_not_confirmed_retry_the_same_request', 'Not confirmed. Retry the same request.')); return; }
@@ -6354,3 +6413,4 @@ VelzenixPro.items.availability = function () {
     });
     modal.modal('show');
 };
+

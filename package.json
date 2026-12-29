@@ -1,6 +1,6 @@
 {
   "name": "velzenix",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "description": "Free, offline-first point-of-sale software for retail and restaurants, with open source POS code and billing workflows. Velzenix source is AGPL-3.0-only; packages contain separately licensed components.",
   "main": "src/main.js",
   "desktopName": "com.velzenix.app.desktop",

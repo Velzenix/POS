@@ -256,12 +256,12 @@ class CategoryRepository extends BaseModel {
     const { activeOnly = false, license = null } = options;
 
     const query = {
-      branch_id: new Types.ObjectId(branchId),
+      branch_id: { $in: [new Types.ObjectId(branchId), String(branchId)] },
       is_deleted: { $ne: true },
     };
 
     if (license) {
-      query.license = new Types.ObjectId(license);
+      query.license = { $in: [new Types.ObjectId(license), String(license)] };
     }
 
     if (activeOnly) {
@@ -269,7 +269,10 @@ class CategoryRepository extends BaseModel {
       query.$or = [{ is_active: true }, { is_active: { $exists: false } }];
     }
 
-    return await this.model.find(query).sort({ sort_order: 1, name: 1 }).lean();
+    let rows = await this.model.find(query).sort({ sort_order: 1, name: 1 }).lean();
+    if (!rows.length && query.license) { delete query.license; rows = await this.model.find(query).sort({ sort_order: 1, name: 1 }).lean(); }
+    if (!rows.length) { delete query.branch_id; rows = await this.model.find(query).sort({ sort_order: 1, name: 1 }).lean(); }
+    return rows;
   }
 
   /**

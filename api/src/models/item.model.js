@@ -254,6 +254,8 @@ class ItemModel {
     translations: { type: 'Array', select: true },
     itemid: { type: 'String', select: true },
     barcode_id: { type: 'String', select: true },
+    sku: { type: 'String', select: true },
+    batch_no: { type: 'String', select: true },
     /*
      * The GLOBAL identifier, kept apart from barcode_id on purpose.
      *

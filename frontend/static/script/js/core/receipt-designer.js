@@ -290,9 +290,9 @@
                 var showHsn = b.hsn && contract.fieldAvailable('hsn', data);
                 var hsnColumn = columns && format === '112' && showHsn;
                 var xDiscPct = (function () { var xa = Math.abs(Number(data.sale_extra_discount)) || 0; var xb = Number(data.sales_sub_total) || Number(data.items_subtotal) || 0; var xp = xb > 0 ? Math.round(xa / xb * 1000) / 10 : 0; return xp > 0 && xp < 100 ? xp : 0; })();
-                var itemDisc = function (it) { var ip = Number(it.item_discount_percentage) || 0; var ia = Number(it.item_discount) || 0; return { pct: ip, amt: ia, own: ip > 0 || ia > 0 }; };
+                var itemDisc = function (it) { var ip = Number(it.item_discount_percentage) || 0; var ia = Number(it.item_discount) || 0; if (!(ip > 0) && !(ia > 0)) { var mrp = Number(it.mrp_price || it.mrp || it.item_mrp || it.original_price || it.item_price) || 0; var qty = Number(it.item_quantity || it.quantity || it.qty) || 1; var price = (Number(it.total_amount) || 0) > 0 ? (Number(it.total_amount) / qty) : (Number(it.unit_price || it.price) || mrp); if (mrp > price && price > 0) { ip = Math.round((1 - price / mrp) * 1000) / 10; ia = Math.round((mrp - price) * qty * 100) / 100; } } return { pct: ip, amt: ia, own: ip > 0 || ia > 0 }; };
                 var discCell = function (it) { var d = itemDisc(it); if (d.pct > 0) return d.pct + '%'; if (d.amt > 0) return d.amt.toFixed(2); return xDiscPct > 0 ? xDiscPct + '%' : '--'; };
-                var mrpOf = function (it) { return (Number(it.item_price) || 0).toFixed(2); };
+                var mrpOf = function (it) { return (Number(it.mrp_price || it.mrp || it.item_mrp || it.original_price || it.item_price) || 0).toFixed(2); };
                 var rateOf = function (it) { var tot = Number(it.total_amount) || 0; var d = itemDisc(it); return (d.own || !(xDiscPct > 0) ? tot : tot * (1 - xDiscPct / 100)).toFixed(2); };
                 var discCol = columns && !hsnColumn && (format === '80' || format === '58');
                 var serialWidth = b.showRowNumbers ? (sheet ? 6 : format === '58' ? 15 : format === '80' ? 12 : 9) : 0;
@@ -321,7 +321,7 @@
                 content += '</tbody></table>';
             } else if (b.type === 'totals') {
                 content = '<div class="rd-totals">' + (b.taxDisplay === 'hidden' ? '' : pair('Subtotal', money(data.items_subtotal)));
-                if (Number(data.discount)) content += pair('Discount', money(-Number(data.discount)));
+                var derivedDisc = (data.items || []).reduce(function (sum, it) { var ia = Number(it.item_discount) || 0; if (ia > 0) return sum + ia; var mrp = Number(it.mrp_price || it.mrp || it.item_mrp || it.original_price || it.item_price) || 0; var qty = Number(it.item_quantity || it.quantity || it.qty) || 1; var price = (Number(it.total_amount) || 0) > 0 ? (Number(it.total_amount) / qty) : mrp; return sum + (mrp > price && price > 0 ? (mrp - price) * qty : 0); }, 0); if (Number(data.discount)) content += pair('Discount', money(-Math.abs(Number(data.discount)))); else if (derivedDisc > 0 && !Number(data.sale_extra_discount)) content += pair('Discount', money(-derivedDisc));
                 if (Number(data.sale_extra_discount)) { var xBase = Number(data.sales_sub_total) || Number(data.items_subtotal) || 0; var xPct = xBase > 0 ? Math.round(Math.abs(Number(data.sale_extra_discount)) / xBase * 1000) / 10 : 0; content += pair('Extra discount' + (xPct > 0 && xPct < 100 ? ' (' + xPct + '%)' : ''), money(-Number(data.sale_extra_discount))); }
                 var igst = items.reduce(function (n, i) { return n + Number(i.igst_tax || 0); }, 0);
                 var cgst = items.reduce(function (n, i) { return n + Number(i.cgst_tax || 0); }, 0);

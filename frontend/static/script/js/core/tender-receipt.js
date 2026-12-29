@@ -54,7 +54,7 @@
                     ? read('addSalesLineItemSellingPrice_') : read('addSalesLineItemPrice_'),
                 item_quantity: number($('#touchsale_item_qty' + id).val()),
                 item_unit: $('#addSalesLineItemUnit_' + id).text() || 'qty',
-                item_discount: read('addSalesLineDiscountAmount_'),
+                mrp_price: read('addSalesLineMrp_') || read('addSalesLineMrpPrice_') || read('addSalesLineMRP_'), item_discount: read('addSalesLineDiscountAmount_'),
                 item_discount_percentage: read('addSalesLineDiscountPercentage_'),
                 total_amount: read('addSalesLineTotal_'),
                 tax: read('addSalesLineItemTax_'),

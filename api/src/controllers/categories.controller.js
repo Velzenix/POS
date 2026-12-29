@@ -735,6 +735,8 @@ class CategoriesController extends BaseController {
    * GET /categories/ajax-list
    */
   getCategoryAjaxList = asyncHandler(async (req, res) => {
+    res.set('Cache-Control','no-store');
+    res.set('Cache-Control','no-store');
     const query = req.query.query || '';
     const { branch_id } = await this.resolveBranchContext(req);
     const license = req.user?.license || req.user?.license_id || null;

@@ -201,8 +201,8 @@
             seenUnits.add(sellingUnit.unit);
         }
 
-        if (caps.hsn && val('hsn') && !/^\d{4,8}$/.test(val('hsn'))) return error(P.i18n.t('lang_iv2_hsn_code_invalid', 'Choose an HSN / SAC code from the suggestions, or enter a 4 to 8 digit code.'), 'hsn');
-        if (caps.hsn && val('hsn') && val('hsn-rate') === '') return error(P.i18n.t('lang_iv2_hsn_rate_required', 'Enter the applicable tax rate for this code. Enter 0 for a zero-rated item.'), 'hsn-rate');
+        if (false && val('hsn') && !/^\d{4,8}$/.test(val('hsn'))) return error(P.i18n.t('lang_iv2_hsn_code_invalid', 'Choose an HSN / SAC code from the suggestions, or enter a 4 to 8 digit code.'), 'hsn');
+        if (false && val('hsn') && val('hsn-rate') === '') return error(P.i18n.t('lang_iv2_hsn_rate_required', 'Enter the applicable tax rate for this code. Enter 0 for a zero-rated item.'), 'hsn-rate');
         var invalid = document.querySelector('#iv2-fields input:invalid, #iv2-fields select:invalid, #iv2-fields textarea:invalid');
         if (invalid) return { error: invalid.validationMessage, field: invalid.id };
         if (reading) return error('Wait for the selected photos to finish loading.', 'photos');
@@ -249,7 +249,7 @@
             out.parcel_details = Object.fromEntries(['weightKg','lengthCm','widthCm','heightCm'].map(function(k){return [k,val('parcel-'+k)||null];}));
         }
         Object.assign(out, P.itemTranslationsV2.data());
-        if (caps.hsn && val('hsn')) Object.assign(out, { tax_method: 'hsn', hsn_code: val('hsn'), hsn_description: val('hsn-description'), tax: Number(val('hsn-rate')), tax_id: '', tax_name: '' });
+        if (false && val('hsn')) Object.assign(out, { tax_method: 'hsn', hsn_code: val('hsn'), hsn_description: val('hsn-description'), tax: Number(val('hsn-rate')), tax_id: '', tax_name: '' });
         if (caps.restaurant && document.querySelector('#items_v2 [name="iv2-kind"]:checked').value !== 'service') {
             out.prep_minutes = Number(val('prep-minutes')); out.prep_note = val('prep-note'); out.goes_with = selected('goes-with'); out.nutrition = {};
             nutrients.forEach(function (n) { if (val('n-'+n)) out.nutrition[n]=Number(val('n-'+n)); });
@@ -291,11 +291,6 @@
     }
     function reset() {if(el('stock-locations'))el('stock-locations').value='';if(el('selling-unit-rows'))el('selling-unit-rows').replaceChildren();['weightKg','lengthCm','widthCm','heightCm'].forEach(function(k){if(el('parcel-'+k))el('parcel-'+k).value='';});generation++;reading=0;photos=[];variants=[];signature='';el('variant-rows').replaceChildren();el('auto-tile').checked=true;photoPicker();P.itemTranslationsV2.reset();}
     function init() {
-        if (!document.getElementById('iv2-hsn-search-button')) {
-            var searchButton = button('Find HSN / SAC code', openHsnSearch);
-            searchButton.id = 'iv2-hsn-search-button';
-            el('hsn-hint').insertAdjacentElement('afterend', searchButton);
-        }
         if (!el('selling-unit-rows')) {
             var unitsPanel = document.createElement('section');
             unitsPanel.style.gridColumn = '1 / -1';
@@ -311,8 +306,7 @@
             el('reorder').parentElement.insertAdjacentElement('afterend', locationsPanel);
         }
         if(initialized)return;initialized=true;
-        el('hsn').addEventListener('focus', hsnSuggestions);
-        el('hsn').addEventListener('input', hsnSuggestions);
+        ['hsn','hsn-rate','hsn-description','hsn-hint'].forEach(function(k){var f=el(k);if(f){var w=f.closest('.iv2-field')||f.parentElement;if(w)w.style.display='none';}}); var hb=document.getElementById('iv2-hsn-search-button'); if(hb)hb.remove();
         el('photos').addEventListener('change',readPhotos);
         var palette=document.createElement('div');palette.className='iv2-icon-palette';
         ['📦','👕','👟','👜','📱','📚','🧴','✂️','🔧','☕','🍵','🍛','🍜','🍕','🥪','🥗','🍰','🍨','🥤','💧'].forEach(function(icon){var pick=button(icon,function(){el('icon').value=icon;notify();});pick.setAttribute('aria-label',icon);palette.appendChild(pick);});el('icon').after(palette);

@@ -38,7 +38,7 @@
         });
     }
     function sample() {
-        var item = function (name, price, qty) { return { item_name: name, item_price: price, item_quantity: qty, item_unit: 'ea', total_amount: price * qty, hsn_code: '1234' }; };
+        var item = function (name, price, qty) { return { item_name: name, item_price: price, item_quantity: qty, item_unit: 'ea', item_discount_percentage: 10, total_amount: price * qty * 0.9, hsn_code: '1234' }; };
         var tax = sampleTaxEnabled() ? 2.25 : 0;
         var taxRows = !tax ? [] : sampleIndianGst() ? (sampleInterstate ? [{ label: t('IGST') + ' 5%', amount: tax }] : [{ label: t('CGST') + ' 2.5%', amount: 1.13 }, { label: t('SGST') + ' 2.5%', amount: 1.12 }]) : [{ label: t(schema.taxLabel(branch, VelzenixPro.local.get('country_setting'))) + ' 5%', amount: tax }];
         var sampleQuote = design.quoteFooter && design.quoteFooter.source === 'thirukkural'
