@@ -14341,7 +14341,7 @@ class SalesRepository {
     if (!tag && !period) return `${p}${String(n).padStart(6, '0')}`;
     // An empty prefix yields just the tag+number (or a bare number) - no leading
     // dash - so a shop that clears its prefix still gets clean bill numbers.
-    const head = tag ? (p ? `${p}-${tag}` : tag) : p;
+    const head = p ? p : tag;
     const built = billNumber.compose({
       typeLetter: head,
       period,
